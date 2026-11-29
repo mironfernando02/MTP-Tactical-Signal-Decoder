@@ -7,7 +7,6 @@
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#0b132b" />
   <link rel="stylesheet" href="style.css" />
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 </head>
 <body>
   <header>
@@ -24,7 +23,7 @@
     <button class="tab active" data-tab="decoder">Decode</button>
     <button class="tab" data-tab="encoder">Search / Encode</button>
     <button class="tab" data-tab="flags">Flag Chart</button>
-    <button class="tab" data-tab="database">PDF Import</button>
+    <button class="tab" data-tab="database">Database</button>
   </nav>
 
   <main>
@@ -86,30 +85,18 @@
       <div id="all-flags-grid" class="flags-grid"></div>
     </section>
 
-    <!-- TAB 4: OFFLINE PDF IMPORT -->
+    <!-- TAB 4: OFFLINE JSON DATABASE IMPORT -->
     <section id="tab-database" class="tab-content">
       <div class="card">
-        <h3>Import MTP 1(D) PDFs (100% Offline & Private)</h3>
-        <p class="muted">Select one or both PDFs below and click the single button. Everything is processed on your device and saved offline.</p>
+        <h3>Load Offline Database (100% Private)</h3>
+        <p class="muted">Select your <strong>mtp_database.json</strong> file generated from Google Colab. It loads in 1 second and saves permanently offline on this device.</p>
 
         <div class="upload-group">
-          <label><strong>1. MTP 1(D), Volume II (Signals Book PDF)</strong></label>
-          <input type="file" id="pdf-vol2" accept="application/pdf" />
+          <input type="file" id="json-file" accept=".json,application/json" />
+          <button id="btn-import-json">Load mtp_database.json (Offline)</button>
         </div>
 
-        <div class="upload-group">
-          <label><strong>2. MTP 1(D), Volume I (Procedures Book PDF)</strong></label>
-          <input type="file" id="pdf-vol1" accept="application/pdf" />
-        </div>
-
-        <div class="upload-group">
-          <button id="btn-import-all">Build Offline Database (Import Selected PDFs)</button>
-        </div>
-
-        <div id="progress-box" class="hidden">
-          <progress id="import-progress" value="0" max="100"></progress>
-          <p id="progress-text">Starting...</p>
-        </div>
+        <p id="import-status" class="muted"></p>
 
         <hr style="margin: 18px 0; border-color: var(--border);" />
         <div class="db-actions">
