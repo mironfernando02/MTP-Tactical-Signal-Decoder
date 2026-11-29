@@ -37,55 +37,34 @@ const EN34_THREATS = {
 
 const EN34_SEVERITY = { "1": "RED", "2": "YELLOW", "3": "WHITE" };
 
+const EN34_VOL1 = {
+  title: "MTP 1(D) Vol. I — Threat Warnings (Art. 1470)",
+  rules: [
+    "WARNING WHITE (3): Attack is unlikely without adequate warning.",
+    "WARNING YELLOW (2): Attack is probable.",
+    "WARNING RED (1): Attack is imminent, or has already commenced."
+  ]
+};
+
+// Cleanly replace any length of underscores (____ or _____) with proper spacing
+function fillBlank(text, val) {
+  return text
+    .replace(/\s*_+\s*/, ` ${val} `)
+    .replace(/\s+([.,;)])/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function parseSignal(rawInput, signalsDB, vol1Refs) {
   let input = rawInput.trim().toUpperCase().replace(/\s+/g, " ");
   if (!input) return null;
 
-  // Normalize accidental spaces like "EN 34" -> "EN34", "AD 5" -> "AD5", "AB 1" -> "AB1"
+  // Normalize accidental spaces like "EN 34" -> "EN34", "AD 5" -> "AD5"
   input = input.replace(/\b([A-Z]{2})\s+(\d{1,3})\b/g, "$1$2");
 
   const breakdown = [];
   const sentenceParts = [];
   const matchedVol1 = [];
-
-  // Dedicated Smart Handler for EN34 (Threat Warnings)
-  if (/^(?:(?:PREP|INT|NEGAT|EMERG)\s+)?EN34\b/.test(input)) {
-    const cleanEN = input.replace(/([A-P]+)\s+([1-3])\b/g, "$1$2");
-    const tokens = cleanEN.split(/[\s-]+/).filter(Boolean);
-    const warnings = [];
-    breakdown.push({ code: "EN34", desc: "THREAT WARNING" });
-
-    for (const t of tokens) {
-      if (t === "EN34") continue;
-      if (GOVERNING_PENNANTS[t]) {
-        breakdown.unshift({ code: t, desc: GOVERNING_PENNANTS[t] });
-        continue;
-      }
-      const m = t.match(/^([A-P]+)([1-3])$/);
-      if (m) {
-        const threatNames = m[1].split("").map((ch) => EN34_THREATS[ch]).filter(Boolean);
-        const sev = EN34_SEVERITY[m[2]];
-        const phrase = `${threatNames.join(" and ")} warning ${sev}`;
-        warnings.push(phrase);
-        breakdown.push({ code: t, desc: phrase });
-      }
-    }
-
-    const en34Vol1 = {
-      title: "MTP 1(D) Vol. I — Threat Warnings (Art. 1470)",
-      rules: [
-        "WARNING WHITE (3): Attack is unlikely without adequate warning.",
-        "WARNING YELLOW (2): Attack is probable.",
-        "WARNING RED (1): Attack is imminent, or has already commenced."
-      ]
-    };
-
-    return {
-      fullMeaning: warnings.length ? warnings.join(", ") + "." : "THREAT WARNING (Specify threat letter A–P and severity 1–3).",
-      breakdown,
-      vol1: [en34Vol1]
-    };
-  }
 
   // 1. Special Maneuvering Patterns (TURN, CORPEN, SPEED)
   const turnMatch = input.match(/^(?:(PREP|INT|NEGAT|EMERG)\s+)?TURN\s+(PORT|STBD)\s+(\d{1,3})(?:\s+ANS)?$/);
@@ -137,6 +116,58 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
   while (i < parts.length) {
     const tok = parts[i];
 
+    // Dedicated EN34 Handler (works anywhere in a compound signal)
+    if (tok === "EN34") {
+      breakdown.push({ code: "EN34", desc: "THREAT WARNING" });
+      let consumed = 1;
+      const warnings = [];
+
+      while (i + consumed < parts.length) {
+        const next = parts[i + consumed];
+        const afterNext = parts[i + consumed + 1];
+
+        // Case 1: Combined like "AB1" or "CF1"
+        const mFull = next.match(/^([A-P]+)([1-3])$/);
+        if (mFull) {
+          const threatNames = mFull[1].split("").map((ch) => EN34_THREATS[ch]).filter(Boolean);
+          const sev = EN34_SEVERITY[mFull[2]];
+          const phrase = `${threatNames.join(" and ")} warning ${sev}`;
+          warnings.push(phrase);
+          breakdown.push({ code: next, desc: phrase });
+          consumed++;
+          continue;
+        }
+
+        // Case 2: Spaced like "AB" followed by "1"
+        if (/^[A-P]+$/.test(next) && afterNext && /^[1-3]$/.test(afterNext)) {
+          const threatNames = next.split("").map((ch) => EN34_THREATS[ch]).filter(Boolean);
+          const sev = EN34_SEVERITY[afterNext];
+          const phrase = `${threatNames.join(" and ")} warning ${sev}`;
+          warnings.push(phrase);
+          breakdown.push({ code: `${next}${afterNext}`, desc: phrase });
+          consumed += 2;
+          continue;
+        }
+
+        // Case 3: Severity only like "3" (WHITE)
+        if (/^[1-3]$/.test(next)) {
+          const sev = EN34_SEVERITY[next];
+          const phrase = `Threat warning ${sev}`;
+          warnings.push(phrase);
+          breakdown.push({ code: next, desc: phrase });
+          consumed++;
+          continue;
+        }
+
+        break;
+      }
+
+      sentenceParts.push(warnings.length ? warnings.join(", ") + "." : "THREAT WARNING.");
+      if (!matchedVol1.includes(EN34_VOL1)) matchedVol1.push(EN34_VOL1);
+      i += consumed;
+      continue;
+    }
+
     if (GOVERNING_PENNANTS[tok]) {
       if (tok === "EMERG" && i + 1 < parts.length) {
         const nextTok = parts[i + 1];
@@ -147,7 +178,7 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
           breakdown.push({ code: emKey, desc: entry.meaning });
           if (nextTok.length > 1 && entry.suffixes?.[nextTok.slice(1)]) {
             const suf = entry.suffixes[nextTok.slice(1)];
-            text = text.includes("____") ? text.replace("____", suf) : `${text} (${suf})`;
+            text = /_+/.test(text) ? fillBlank(text, suf) : `${text} (${suf})`;
             breakdown.push({ code: nextTok.slice(1), desc: suf });
           }
           sentenceParts.push(`EMERGENCY: ${text}`);
@@ -207,7 +238,7 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
 
       while (i + consumed < parts.length) {
         const next = parts[i + consumed];
-        if (GOVERNING_GROUPS[next] || GOVERNING_PENNANTS[next] || signalsDB[next] || next === "DESIG") break;
+        if (next === "EN34" || GOVERNING_GROUPS[next] || GOVERNING_PENNANTS[next] || signalsDB[next] || next === "DESIG") break;
 
         const combo = next.match(/^(\d{1,2})([A-Z])$/);
         if (combo) {
@@ -215,12 +246,12 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
           const valB = entry.lists?.B?.[combo[2]] || entry.suffixes?.[combo[2]];
           if (valA || valB) {
             if (valA) {
-              meaningText = meaningText.includes("____") ? meaningText.replace("____", valA) : meaningText;
-              if (!entry.meaning.includes("____")) extraDetails.push(valA);
+              if (/_+/.test(meaningText)) meaningText = fillBlank(meaningText, valA);
+              else extraDetails.push(valA);
             }
             if (valB) {
-              meaningText = meaningText.includes("____") ? meaningText.replace("____", valB) : meaningText;
-              if (!entry.meaning.includes("____")) extraDetails.push(valB);
+              if (/_+/.test(meaningText)) meaningText = fillBlank(meaningText, valB);
+              else extraDetails.push(valB);
             }
             breakdown.push({ code: next, desc: [valA, valB].filter(Boolean).join(" | ") });
             consumed++;
@@ -230,8 +261,8 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
 
         if (entry.suffixes && entry.suffixes[next]) {
           const sVal = entry.suffixes[next];
-          if (meaningText.includes("____")) {
-            meaningText = meaningText.replace("____", sVal);
+          if (/_+/.test(meaningText)) {
+            meaningText = fillBlank(meaningText, sVal);
           } else {
             extraDetails.push(sVal);
           }
