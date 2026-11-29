@@ -46,10 +46,13 @@ const EN34_VOL1 = {
   ]
 };
 
-function fillBlank(text, val) {
-  const cleanVal = val.charAt(0).toLowerCase() + val.slice(1);
+// Replaces one blank at a time cleanly across multiple blanks
+function fillNextBlank(text, val) {
+  const cleanVal = String(val).trim();
+  if (!cleanVal) return text;
+  const formattedVal = cleanVal.charAt(0).toLowerCase() + cleanVal.slice(1);
   return text
-    .replace(/\s*_+\s*/, ` ${cleanVal} `)
+    .replace(/\s*_+\s*/, ` ${formattedVal} `)
     .replace(/\(\s+/g, "(")
     .replace(/\s+([.,;)])/g, "$1")
     .replace(/\s+/g, " ")
@@ -57,7 +60,8 @@ function fillBlank(text, val) {
 }
 
 function cleanTacticalText(raw) {
-  let t = raw.trim();
+  let t = String(raw || "").trim();
+  if (!t) return "";
 
   // 1. Remove leading ALL-CAPS index header if followed by another sentence
   t = t.replace(/^[A-Z0-9\s\/\-]+\.\s+(?=[A-Z][a-z])/, "");
@@ -72,24 +76,28 @@ function cleanTacticalText(raw) {
   t = t.replace(/\(\s*([^()]+?)\s+with weapon\(s\)[^)]*\)/gi, "$1");
   t = t.replace(/\(\s*([^()]+?)\s+rig or means[^)]*\)/gi, "$1");
 
-  // 5. Remove empty parentheses or leftover "(or ____)"
+  // 5. Remove leftover "(or ____)" or empty parentheses
   t = t.replace(/\(\s*(?:or\s+)?_+\s*\)/gi, "");
   t = t.replace(/\(\s*\)/g, "");
 
-  // 6. Normalize spacing & punctuation
+  // 6. Clean any remaining unfilled underscores gracefully
+  t = t.replace(/\s*_+\s*/g, " [unspecified] ");
+
+  // 7. Normalize spacing & punctuation
   t = t.replace(/\s+([.,;:])/g, "$1").replace(/\s+/g, " ").trim();
 
-  // 7. Convert leading ALL-CAPS action word to Title Case only if followed by lowercase words
+  // 8. Convert leading ALL-CAPS action word to Title Case only if followed by lowercase words
   t = t.replace(/^([A-Z]{2,})(\s+[a-z])/, (_, w, rest) => w.charAt(0) + w.slice(1).toLowerCase() + rest);
 
   if (t && !/[.!?]$/.test(t)) t += ".";
   return t;
 }
 
-function parseSignal(rawInput, signalsDB, vol1Refs) {
-  let input = rawInput.trim().toUpperCase().replace(/\s+/g, " ");
+function parseSignal(rawInput, signalsDB = {}, vol1Refs = {}) {
+  let input = String(rawInput || "").trim().toUpperCase().replace(/\s+/g, " ");
   if (!input) return null;
 
+  // Normalize spaces in codes like "EN 34" -> "EN34" and "FLAG 5" -> "5"
   input = input.replace(/\b([A-Z]{2})\s+(\d{1,3})\b/g, "$1$2");
   input = input.replace(/\bFLAG\s*([A-Z0-9])\b/g, "$1");
 
@@ -103,8 +111,11 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
     const gov = turnMatch[1] ? GOVERNING_PENNANTS[turnMatch[1]] + " " : "";
     const dir = turnMatch[2] === "PORT" ? "port" : "starboard";
     const num = turnMatch[3];
-    const hasAns = input.includes("ANS");
-    const amount = num.length === 3 ? `to true course ${num}°` : `${parseInt(num) * 10 + (hasAns ? 5 : 0)}°`;
+    const hasAns = /\bANS\b/.test(input);
+    const amount = num.length === 3
+      ? `to true course ${num}°`
+      : `${parseInt(num, 10) * 10 + (hasAns ? 5 : 0)}°`;
+
     if (turnMatch[1]) breakdown.push({ code: turnMatch[1], desc: GOVERNING_PENNANTS[turnMatch[1]] });
     breakdown.push({ code: "TURN", desc: "Turn together" });
     breakdown.push({ code: turnMatch[2], desc: `Direction: ${dir}` });
@@ -118,8 +129,11 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
     const gov = corpenWheel[1] ? GOVERNING_PENNANTS[corpenWheel[1]] + " " : "";
     const dir = corpenWheel[2] === "PORT" ? "port" : "starboard";
     const num = corpenWheel[3];
-    const hasAns = input.includes("ANS");
-    const amount = num.length === 3 ? `to true course ${num}°` : `${parseInt(num) * 10 + (hasAns ? 5 : 0)}°`;
+    const hasAns = /\bANS\b/.test(input);
+    const amount = num.length === 3
+      ? `to true course ${num}°`
+      : `${parseInt(num, 10) * 10 + (hasAns ? 5 : 0)}°`;
+
     if (corpenWheel[1]) breakdown.push({ code: corpenWheel[1], desc: GOVERNING_PENNANTS[corpenWheel[1]] });
     breakdown.push({ code: "CORPEN", desc: "Alter course by wheeling" });
     breakdown.push({ code: corpenWheel[2], desc: `Direction: ${dir}` });
@@ -128,15 +142,20 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
     return { fullMeaning: `${gov}Alter course by wheeling to ${dir} ${amount}.`, breakdown, vol1: matchedVol1 };
   }
 
-  const speedMatch = input.match(/^(?:(PREP|INT|NEGAT)\s+)?SPEED(?:\s+H)?\s+(\d{1,2})(?:\s+ANS(?:\s+(\d))?)?$/);
+  const speedMatch = input.match(/^(?:(PREP|INT|NEGAT)\s+)?SPEED(?:\s+H)?\s+(\d{1,2}(?:\.\d)?)(?:\s+ANS(?:\s+(\d))?)?$/);
   if (speedMatch) {
     const gov = speedMatch[1] ? GOVERNING_PENNANTS[speedMatch[1]] + " " : "";
     let kts = speedMatch[2];
-    if (input.includes("ANS")) kts += speedMatch[3] ? `.${speedMatch[3]}` : ".5";
-    const isH = input.includes("SPEED H");
-    const msg = isH ? `${gov}Proceed at speed ${kts} knots.` : `${gov}Guide proceed at speed ${kts} knots; other ships maintain station.`;
+    if (/\bANS\b/.test(input) && !kts.includes(".")) {
+      kts += speedMatch[3] ? `.${speedMatch[3]}` : ".5";
+    }
+    const isH = /\bSPEED\s+H\b/.test(input);
+    const msg = isH
+      ? `${gov}Proceed at speed ${kts} knots.`
+      : `${gov}Guide proceed at speed ${kts} knots; other ships maintain station.`;
+    if (speedMatch[1]) breakdown.push({ code: speedMatch[1], desc: GOVERNING_PENNANTS[speedMatch[1]] });
     breakdown.push({ code: isH ? "SPEED H" : "SPEED", desc: isH ? "Proceed at speed" : "Guide proceed at speed" });
-    breakdown.push({ code: kts + " kt", desc: `${kts} knots` });
+    breakdown.push({ code: `${kts} kt`, desc: `${kts} knots` });
     return { fullMeaning: msg, breakdown, vol1: matchedVol1 };
   }
 
@@ -147,17 +166,24 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
   while (i < parts.length) {
     const tok = parts[i];
 
-    // Call Sign Heading: e.g., "A9 DE 2Q" -> "[To A9 from 2Q]"
+    // Call Sign Heading: e.g., "2Q DE A9" -> "[From 2Q to A9]"
     if (i + 2 < parts.length && parts[i + 1] === "DE") {
-      const toCS = parts[i];
-      const fromCS = parts[i + 2];
-      sentenceParts.push(`[To ${toCS} from ${fromCS}]`);
-      breakdown.push({ code: `${toCS} DE ${fromCS}`, desc: `Call Signs — To: ${toCS}, From: ${fromCS}` });
+      const fromCS = parts[i];
+      const toCS = parts[i + 2];
+      sentenceParts.push(`[From ${fromCS} to ${toCS}]`);
+      breakdown.push({ code: `${fromCS} DE ${toCS}`, desc: `Call Signs — From: ${fromCS}, To: ${toCS}` });
       i += 3;
       continue;
     }
 
-    // Dedicated EN34 Handler
+    if (tok === "DE") {
+      sentenceParts.push("[From / This is]");
+      breakdown.push({ code: "DE", desc: "From / This is (Call sign separator)" });
+      i++;
+      continue;
+    }
+
+    // Dedicated EN34 Handler (works anywhere in a signal)
     if (tok === "EN34") {
       breakdown.push({ code: "EN34", desc: "THREAT WARNING" });
       let consumed = 1;
@@ -216,7 +242,7 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
           breakdown.push({ code: emKey, desc: entry.meaning });
           if (nextTok.length > 1 && entry.suffixes?.[nextTok.slice(1)]) {
             const suf = entry.suffixes[nextTok.slice(1)];
-            text = /_+/.test(text) ? fillBlank(text, suf) : `${text} (${suf})`;
+            text = /_+/.test(text) ? fillNextBlank(text, suf) : `${text} (${suf})`;
             breakdown.push({ code: nextTok.slice(1), desc: suf });
           }
           sentenceParts.push(`EMERGENCY: ${cleanTacticalText(text)}`);
@@ -283,39 +309,41 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
           (entry.lists?.B && entry.lists.B[next])
         );
 
-        if (!isCurrentSuffix && (next === "EN34" || GOVERNING_GROUPS[next] || GOVERNING_PENNANTS[next] || signalsDB[next] || next === "DESIG")) {
+        if (!isCurrentSuffix && (next === "EN34" || next === "DE" || GOVERNING_GROUPS[next] || GOVERNING_PENNANTS[next] || signalsDB[next] || next === "DESIG")) {
           break;
         }
 
-        const combo = next.match(/^(\d{1,2})([A-Z])$/);
-        if (combo) {
-          const valA = entry.lists?.A?.[combo[1]] || entry.suffixes?.[combo[1]];
-          const valB = entry.lists?.B?.[combo[2]] || entry.suffixes?.[combo[2]];
-          if (valA || valB) {
-            if (valA) {
-              if (/_+/.test(meaningText)) meaningText = fillBlank(meaningText, valA);
-              else extraDetails.push(valA);
-            }
-            if (valB) {
-              if (/_+/.test(meaningText)) meaningText = fillBlank(meaningText, valB);
-              else extraDetails.push(valB);
-            }
-            breakdown.push({ code: next, desc: [valA, valB].filter(Boolean).join(" | ") });
-            consumed++;
-            continue;
-          }
-        }
-
+        // Direct suffix match first (including combo keys like "1A" if present in suffixes)
         if (entry.suffixes && entry.suffixes[next]) {
           const sVal = entry.suffixes[next];
           if (/_+/.test(meaningText)) {
-            meaningText = fillBlank(meaningText, sVal);
+            meaningText = fillNextBlank(meaningText, sVal);
           } else {
             extraDetails.push(sVal);
           }
           breakdown.push({ code: next, desc: sVal });
           consumed++;
           continue;
+        }
+
+        // List A + List B combo suffix (e.g., "13P" -> A:"13", B:"P")
+        const combo = next.match(/^(\d{1,2})([A-Z])$/);
+        if (combo) {
+          const valA = entry.lists?.A?.[combo[1]] || entry.suffixes?.[combo[1]];
+          const valB = entry.lists?.B?.[combo[2]] || entry.suffixes?.[combo[2]];
+          if (valA || valB) {
+            if (valA) {
+              if (/_+/.test(meaningText)) meaningText = fillNextBlank(meaningText, valA);
+              else extraDetails.push(valA);
+            }
+            if (valB) {
+              if (/_+/.test(meaningText)) meaningText = fillNextBlank(meaningText, valB);
+              else extraDetails.push(valB);
+            }
+            breakdown.push({ code: next, desc: [valA, valB].filter(Boolean).join(" | ") });
+            consumed++;
+            continue;
+          }
         }
 
         if (next === "PORT" || next === "STBD") {
@@ -367,7 +395,7 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
 }
 
 function checkVol1(key, vol1Refs, targetArr) {
-  if (vol1Refs[key] && !targetArr.includes(vol1Refs[key])) {
+  if (vol1Refs && vol1Refs[key] && !targetArr.includes(vol1Refs[key])) {
     targetArr.push(vol1Refs[key]);
   }
 }
