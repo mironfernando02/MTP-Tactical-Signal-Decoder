@@ -46,7 +46,6 @@ const EN34_VOL1 = {
   ]
 };
 
-// Cleanly replace any length of underscores (____ or _____) with proper spacing
 function fillBlank(text, val) {
   return text
     .replace(/\s*_+\s*/, ` ${val} `)
@@ -60,9 +59,9 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
   let input = rawInput.trim().toUpperCase().replace(/\s+/g, " ");
   if (!input) return null;
 
-  // Normalize accidental spaces like "EN 34" -> "EN34", "AD 5" -> "AD5"
+  // Normalize accidental spaces like "EN 34" -> "EN34", "EN 10" -> "EN10"
   input = input.replace(/\b([A-Z]{2})\s+(\d{1,3})\b/g, "$1$2");
-  // Normalize "FLAG 5" or "FLAG5" -> "5", "FLAG O" -> "O"
+  // Normalize "FLAG 5" or "FLAG5" -> "5"
   input = input.replace(/\bFLAG\s*([A-Z0-9])\b/g, "$1");
 
   const breakdown = [];
@@ -112,14 +111,14 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
     return { fullMeaning: msg, breakdown, vol1: matchedVol1 };
   }
 
-  // 2. General Token-by-Token Smart Parser
-  const parts = input.split(/[\s-]+/).filter(Boolean);
+  // 2. General Token-by-Token Smart Parser (now splits on space, hyphen, AND slash)
+  const parts = input.split(/[\s\-\/]+/).filter(Boolean);
   let i = 0;
 
   while (i < parts.length) {
     const tok = parts[i];
 
-    // Dedicated EN34 Handler (works anywhere in a compound signal)
+    // Dedicated EN34 Handler
     if (tok === "EN34") {
       breakdown.push({ code: "EN34", desc: "THREAT WARNING" });
       let consumed = 1;
@@ -238,7 +237,17 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
 
       while (i + consumed < parts.length) {
         const next = parts[i + consumed];
-        if (next === "EN34" || GOVERNING_GROUPS[next] || GOVERNING_PENNANTS[next] || signalsDB[next] || next === "DESIG") break;
+
+        // Check if `next` is a valid suffix of the CURRENT signal BEFORE treating it as a new single-flag signal
+        const isCurrentSuffix = Boolean(
+          (entry.suffixes && entry.suffixes[next]) ||
+          (entry.lists?.A && entry.lists.A[next]) ||
+          (entry.lists?.B && entry.lists.B[next])
+        );
+
+        if (!isCurrentSuffix && (next === "EN34" || GOVERNING_GROUPS[next] || GOVERNING_PENNANTS[next] || signalsDB[next] || next === "DESIG")) {
+          break;
+        }
 
         const combo = next.match(/^(\d{1,2})([A-Z])$/);
         if (combo) {
@@ -299,7 +308,7 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
       breakdown.push({ code: tok, desc: `Numeral parameter: ${tok}` });
     } else {
       sentenceParts.push(tok);
-      breakdown.push({ code: tok, desc: "Unrecognized code / Call Sign" });
+      breakdown.push({ code: tok, desc: "Call Sign / Parameter" });
     }
     i++;
   }
