@@ -10,6 +10,7 @@ const CORE_SIGNALS = {
   "5": { code: "5", chapter: "CH 2", meaning: "BREAKDOWN: I have a breakdown or I am not under control.", suffixes: {} },
   TA36: { code: "TA36", chapter: "CH 33", meaning: "Show no light.", suffixes: {} },
   ED18: { code: "ED18", chapter: "CH 18", meaning: "Weigh anchor.", suffixes: { "1": "Weigh second anchor", "2": "Secure anchors" } },
+  RE7: { code: "RE7", chapter: "CH 30", meaning: "ASSISTANCE. Require ____ assistance.", suffixes: { "10": "Towing", "6": "Medical", "4": "Fire fighting" } },
   RS8: {
     code: "RS8", chapter: "CH 31",
     meaning: "Replenish/transfer ____ by ____ at ____ transfer station.",
@@ -126,6 +127,14 @@ document.getElementById("theme-toggle").addEventListener("click", () => {
   document.body.classList.toggle("night-bridge");
 });
 
+function escapeHTML(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 function runDecode() {
   const val = document.getElementById("signal-input").value.trim();
   if (!val) return;
@@ -137,7 +146,7 @@ function runDecode() {
 
   const bd = document.getElementById("token-breakdown");
   bd.innerHTML = res.breakdown
-    .map((b) => `<div class="token-row"><span class="token-code">${b.code}</span> ${b.desc}</div>`)
+    .map((b) => `<div class="token-row"><span class="token-code">${escapeHTML(b.code)}</span> ${escapeHTML(b.desc)}</div>`)
     .join("");
 
   const useSub = document.getElementById("use-substitutes").checked;
@@ -146,7 +155,7 @@ function runDecode() {
     .map((it) =>
       it.type === "TACK"
         ? `<div class="hoist-tack">— TACKLINE —</div>`
-        : `<div class="hoist-item">${getFlagSVG(it.symbol)}<div><strong>${it.symbol}</strong> — ${it.name}<br><small class="muted">${it.morse}</small></div></div>`
+        : `<div class="hoist-item">${getFlagSVG(it.symbol)}<div><strong>${escapeHTML(it.symbol)}</strong> — ${escapeHTML(it.name)}<br><small class="muted">${escapeHTML(it.morse)}</small></div></div>`
     )
     .join("");
 
@@ -154,7 +163,7 @@ function runDecode() {
   if (res.vol1 && res.vol1.length > 0) {
     refCard.classList.remove("hidden");
     document.getElementById("vol1-ref-title").textContent = res.vol1[0].title;
-    document.getElementById("vol1-ref-list").innerHTML = res.vol1[0].rules.map((r) => `<li>${r}</li>`).join("");
+    document.getElementById("vol1-ref-list").innerHTML = res.vol1[0].rules.map((r) => `<li>${escapeHTML(r)}</li>`).join("");
   } else {
     refCard.classList.add("hidden");
   }
@@ -163,42 +172,236 @@ function runDecode() {
 document.getElementById("decode-btn").addEventListener("click", runDecode);
 document.getElementById("signal-input").addEventListener("keypress", (e) => { if (e.key === "Enter") runDecode(); });
 document.getElementById("use-substitutes").addEventListener("change", runDecode);
-document.querySelectorAll(".chip").forEach((c) => {
+document.querySelectorAll(".chip:not(.encode-chip)").forEach((c) => {
   c.addEventListener("click", () => {
     document.getElementById("signal-input").value = c.dataset.sig;
     runDecode();
   });
 });
 
-// Search both Vol. II Signals & Vol. I Procedures
-document.getElementById("search-input").addEventListener("input", (e) => {
-  const q = e.target.value.trim().toLowerCase();
-  const box = document.getElementById("search-results");
-  if (q.length < 2) { box.innerHTML = ""; return; }
+// ==========================================
+// SMART PLAIN-ENGLISH TO MTP ENCODER ENGINE
+// ==========================================
+const STOP_WORDS = new Set([
+  "i", "we", "you", "me", "my", "our", "the", "a", "an", "to", "for", "of",
+  "in", "on", "at", "is", "are", "am", "be", "have", "has", "please", "give", "and", "or"
+]);
 
-  const sigMatches = Object.values(signalsDB)
-    .filter((s) => s.code.toLowerCase().includes(q) || s.meaning.toLowerCase().includes(q))
-    .slice(0, 30);
+const SYNONYMS = {
+  want: "require", need: "require", needs: "require",
+  assistant: "assistance", help: "assistance", support: "assistance",
+  tow: "towing", left: "port", right: "stbd", starboard: "stbd",
+  broken: "breakdown", mob: "overboard", sub: "submarine",
+  plane: "air", aircraft: "air", ship: "surface", boat: "surface"
+};
+
+function escapeRegex(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function smartEncode(rawQuery) {
+  let q = rawQuery.trim().toLowerCase();
+  if (q.length < 2) return { smartMatches: [], vol1Matches: [] };
+
+  let prefix = "";
+  const govRules = [
+    [/^(?:prepare to|get ready to)\s+/i, "PREP "],
+    [/^(?:do not|don't|cease|stop)\s+/i, "NEGAT "],
+    [/^(?:emergency)\s+/i, "EMERG "],
+    [/^(?:request permission to|may i)\s+/i, "BH "],
+    [/^(?:my intention is to|i intend to)\s+/i, "BG "],
+    [/^(?:unable to|i cannot|cannot)\s+/i, "BU "],
+    [/^(?:i am ready to|ready to)\s+/i, "BF "],
+    [/^(?:i recommend)\s+/i, "BC "]
+  ];
+  for (const [regex, code] of govRules) {
+    if (regex.test(q)) {
+      prefix += code;
+      q = q.replace(regex, "").trim();
+    }
+  }
+  if (q.endsWith("?")) {
+    prefix = "INT " + prefix;
+    q = q.replace(/\?+$/, "").trim();
+  }
+
+  const smartMatches = [];
+
+  // 1. Maneuvering: TURN / CORPEN
+  const turnM = q.match(/(?:turn|wheel|corpen).*?\b(port|left|stbd|starboard|right)\b.*?\b(\d{1,3})\b/i);
+  if (turnM) {
+    const isWheel = /wheel|corpen/i.test(q);
+    const cmd = isWheel ? "CORPEN" : "TURN";
+    const dir = /port|left/i.test(turnM[1]) ? "PORT" : "STBD";
+    const deg = parseInt(turnM[2], 10);
+    let degCode = turnM[2];
+    if (/course|true/i.test(q) || turnM[2].length === 3) {
+      degCode = String(deg).padStart(3, "0");
+    } else if (deg >= 10 && deg <= 180) {
+      const tens = Math.floor(deg / 10);
+      degCode = deg % 10 === 5 ? `${tens} ANS` : `${tens}`;
+    }
+    const fullCode = `${prefix}${cmd} ${dir} ${degCode}`.trim();
+    smartMatches.push({
+      code: fullCode,
+      chapter: "MANEUVERING",
+      meaning: `${isWheel ? "Alter course by wheeling" : "Turn together"} to ${dir} (${deg}°).`,
+      score: 100
+    });
+  }
+
+  // 2. SPEED
+  const speedM = q.match(/\b(?:speed|proceed at)\b.*?\b(\d{1,2})(?:\.(\d))?\b/i);
+  if (speedM) {
+    let spCode = speedM[1];
+    if (speedM[2]) spCode += speedM[2] === "5" ? " ANS" : ` ANS ${speedM[2]}`;
+    const fullCode = `${prefix}SPEED H ${spCode}`.trim();
+    smartMatches.push({
+      code: fullCode,
+      chapter: "MANEUVERING",
+      meaning: `Proceed at speed ${speedM[1]}${speedM[2] ? "." + speedM[2] : ""} knots.`,
+      score: 100
+    });
+  }
+
+  // 3. EN34 Threat Warnings
+  if (/\bwarning\b/i.test(q) && /\b(red|yellow|white)\b/i.test(q)) {
+    const sevMap = { red: "1", yellow: "2", white: "3" };
+    const sevWord = q.match(/\b(red|yellow|white)\b/i)[1].toLowerCase();
+    const threatMap = {
+      air: "A", surface: "B", submarine: "C", space: "D", shore: "E",
+      torpedo: "F", missile: "G", bomb: "H", mine: "I", laser: "J",
+      acoustic: "K", electromagnetic: "L", chemical: "M", nuclear: "N", biological: "O"
+    };
+    let letters = "";
+    for (const [word, ch] of Object.entries(threatMap)) {
+      if (new RegExp(`\\b${word}\\b`, "i").test(q)) letters += ch;
+    }
+    const fullCode = `${prefix}EN34-${letters}${sevMap[sevWord]}`.trim();
+    smartMatches.push({
+      code: fullCode,
+      chapter: "THREAT WARNING",
+      meaning: `Threat Warning ${sevWord.toUpperCase()} (${letters || "General"}).`,
+      score: 100
+    });
+  }
+
+  // 4. Score all signals + suffixes in signalsDB
+  const rawWords = q.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+  const keywords = rawWords
+    .filter((w) => !STOP_WORDS.has(w))
+    .map((w) => SYNONYMS[w] || w);
+
+  if (keywords.length > 0) {
+    for (const sig of Object.values(signalsDB)) {
+      let score = 0;
+      const codeLow = sig.code.toLowerCase();
+      const meanLow = (sig.meaning || "").toLowerCase();
+
+      if (codeLow === q) score += 80;
+      else if (codeLow.includes(q)) score += 25;
+
+      let matchedMainWords = 0;
+      for (const kw of keywords) {
+        const rx = new RegExp(`\\b${escapeRegex(kw)}`, "i");
+        if (rx.test(meanLow)) {
+          score += 12;
+          matchedMainWords++;
+        }
+      }
+
+      let bestSuffixKey = null;
+      let bestSuffixVal = null;
+      let bestSuffixScore = 0;
+
+      if (sig.suffixes) {
+        for (const [sKey, sVal] of Object.entries(sig.suffixes)) {
+          const sLow = sVal.toLowerCase();
+          let sScore = 0;
+          for (const kw of keywords) {
+            const rx = new RegExp(`\\b${escapeRegex(kw)}`, "i");
+            if (rx.test(sLow)) sScore += 18;
+          }
+          if (sScore > bestSuffixScore) {
+            bestSuffixScore = sScore;
+            bestSuffixKey = sKey;
+            bestSuffixVal = sVal;
+          }
+        }
+      }
+
+      if (bestSuffixScore > 0) {
+        score += bestSuffixScore + (matchedMainWords > 0 ? 15 : 0);
+      }
+
+      if (score >= 12) {
+        const finalCode = `${prefix}${sig.code}${bestSuffixKey ? "-" + bestSuffixKey : ""}`.trim();
+        const displayMeaning = bestSuffixVal
+          ? `${sig.meaning} → [${bestSuffixKey}: ${bestSuffixVal}]`
+          : sig.meaning;
+        smartMatches.push({
+          code: finalCode,
+          chapter: sig.chapter || "",
+          meaning: displayMeaning,
+          score
+        });
+      }
+    }
+  }
+
+  smartMatches.sort((a, b) => b.score - a.score);
 
   const vol1Matches = vol1Index
     .filter((a) => a.title.toLowerCase().includes(q) || a.text.toLowerCase().includes(q))
-    .slice(0, 15);
+    .slice(0, 10);
 
+  return { smartMatches: smartMatches.slice(0, 15), vol1Matches };
+}
+
+function runEncodeSearch() {
+  const q = document.getElementById("search-input").value.trim();
+  const box = document.getElementById("search-results");
+  if (q.length < 2) { box.innerHTML = ""; return; }
+
+  const { smartMatches, vol1Matches } = smartEncode(q);
   let html = "";
-  if (sigMatches.length) {
-    html += `<h4 style="color:var(--accent); margin:6px 0;">Vol. II Tactical Signals</h4>`;
-    html += sigMatches.map((m) =>
-      `<div class="result-item" onclick="selectSignal('${m.code}')"><strong>${m.code}</strong> <small class="muted">(${m.chapter || ""})</small><br>${m.meaning}</div>`
+
+  if (smartMatches.length) {
+    html += `<h4 style="color:var(--accent); margin:6px 0;">Recommended MTP Signals (Click to Decode &amp; View Flags)</h4>`;
+    html += smartMatches.map((m, idx) =>
+      `<div class="result-item ${idx === 0 ? "highlight-card" : ""}" data-code="${escapeHTML(m.code)}">
+        <strong style="font-size:1.05rem; color:var(--accent);">${escapeHTML(m.code)}</strong>
+        <small class="muted">(${escapeHTML(m.chapter)})</small><br>
+        ${escapeHTML(m.meaning)}
+      </div>`
     ).join("");
   }
+
   if (vol1Matches.length) {
-    html += `<h4 style="color:var(--accent); margin:12px 0 6px;">Vol. I Procedures & Doctrine</h4>`;
+    html += `<h4 style="color:var(--accent); margin:14px 0 6px;">Vol. I Procedures &amp; Doctrine</h4>`;
     html += vol1Matches.map((v) =>
-      `<div class="result-item"><strong>${v.title}</strong> <small class="muted">(Page ${v.page})</small><br><small>${v.text.slice(0, 260)}...</small></div>`
+      `<div class="result-item"><strong>${escapeHTML(v.title)}</strong> <small class="muted">(Page ${escapeHTML(v.page)})</small><br><small>${escapeHTML(v.text.slice(0, 260))}...</small></div>`
     ).join("");
   }
 
   box.innerHTML = html || `<p class="muted">No matching signals or procedures found.</p>`;
+
+  box.querySelectorAll(".result-item[data-code]").forEach((item) => {
+    item.addEventListener("click", () => {
+      window.selectSignal(item.dataset.code);
+    });
+  });
+}
+
+document.getElementById("search-input").addEventListener("input", runEncodeSearch);
+document.getElementById("encode-btn").addEventListener("click", runEncodeSearch);
+document.getElementById("search-input").addEventListener("keypress", (e) => { if (e.key === "Enter") runEncodeSearch(); });
+
+document.querySelectorAll(".encode-chip").forEach((c) => {
+  c.addEventListener("click", () => {
+    document.getElementById("search-input").value = c.dataset.text;
+    runEncodeSearch();
+  });
 });
 
 window.selectSignal = function (code) {
@@ -212,7 +415,7 @@ function renderFlagChart() {
   const all = [...Object.keys(PHONETIC), ...SPECIAL_PENNANTS];
   grid.innerHTML = all.map((sym) => {
     const info = PHONETIC[sym] || [sym, "Pennant"];
-    return `<div class="flag-card">${getFlagSVG(sym)}<div><strong>${sym}</strong></div><small class="muted">${info[0]}</small></div>`;
+    return `<div class="flag-card">${getFlagSVG(sym)}<div><strong>${escapeHTML(sym)}</strong></div><small class="muted">${escapeHTML(info[0])}</small></div>`;
   }).join("");
 }
 
