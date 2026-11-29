@@ -47,21 +47,53 @@ const EN34_VOL1 = {
 };
 
 function fillBlank(text, val) {
+  const cleanVal = val.charAt(0).toLowerCase() + val.slice(1);
   return text
-    .replace(/\s*_+\s*/, ` ${val} `)
+    .replace(/\s*_+\s*/, ` ${cleanVal} `)
     .replace(/\(\s+/g, "(")
     .replace(/\s+([.,;)])/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
 }
 
+// Converts raw MTP 1(D) book text into clean, readable tactical English
+function cleanTacticalText(raw) {
+  let t = raw.trim();
+
+  // 1. Remove leading ALL-CAPS index header if followed by another sentence (e.g., "OPERATIONS. Enemy is..." -> "Enemy is...")
+  t = t.replace(/^[A-Z0-9\s\/\-]+\.\s+(?=[A-Z][a-z])/, "");
+
+  // 2. Remove instructional sentences (e.g., "Type of enemy unit(s)... may be indicated from Table F.")
+  t = t.replace(/[^.]*\b(may be indicated|may be used|may be added|See Article|Inferior to NEGAT|following DESIG)[^.]*\.?/gi, "");
+
+  // 3. Remove "(from List A)", "(List B)", "(from Table F)" tags
+  t = t.replace(/\(\s*(?:from\s+)?(?:List\s+[A-C]|Table\s+[A-Z])\s*\)/gi, "");
+
+  // 4. Clean optional boilerplate inside parentheses after a filled blank
+  // e.g., "ATTACK (independently with weapon(s) or by using the method of attack indicated)." -> "Attack independently."
+  t = t.replace(/\(\s*([^()]+?)\s+with weapon\(s\)[^)]*\)/gi, "$1");
+  t = t.replace(/\(\s*([^()]+?)\s+rig or means[^)]*\)/gi, "$1");
+
+  // 5. Remove any remaining empty parentheses or leftover "(or ____)"
+  t = t.replace(/\(\s*(?:or\s+)?_+\s*\)/gi, "");
+  t = t.replace(/\(\s*\)/g, "");
+
+  // 6. Normalize spacing & punctuation
+  t = t.replace(/\s+([.,;:])/g, "$1").replace(/\s+/g, " ").trim();
+
+  // 7. Convert leading ALL-CAPS action word to Title Case (e.g., "ATTACK independently" -> "Attack independently")
+  t = t.replace(/^([A-Z]{2,})(\b)/, (_, w, b) => w.charAt(0) + w.slice(1).toLowerCase() + b);
+
+  // Ensure it ends with a period
+  if (t && !/[.!?]$/.test(t)) t += ".";
+  return t;
+}
+
 function parseSignal(rawInput, signalsDB, vol1Refs) {
   let input = rawInput.trim().toUpperCase().replace(/\s+/g, " ");
   if (!input) return null;
 
-  // Normalize accidental spaces like "EN 34" -> "EN34", "EN 10" -> "EN10"
   input = input.replace(/\b([A-Z]{2})\s+(\d{1,3})\b/g, "$1$2");
-  // Normalize "FLAG 5" or "FLAG5" -> "5"
   input = input.replace(/\bFLAG\s*([A-Z0-9])\b/g, "$1");
 
   const breakdown = [];
@@ -111,7 +143,7 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
     return { fullMeaning: msg, breakdown, vol1: matchedVol1 };
   }
 
-  // 2. General Token-by-Token Smart Parser (now splits on space, hyphen, AND slash)
+  // 2. General Token-by-Token Smart Parser
   const parts = input.split(/[\s\-\/]+/).filter(Boolean);
   let i = 0;
 
@@ -161,7 +193,7 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
         break;
       }
 
-      sentenceParts.push(warnings.length ? warnings.join(", ") + "." : "THREAT WARNING.");
+      sentenceParts.push(warnings.length ? warnings.join(", ") + "." : "Threat warning.");
       if (!matchedVol1.includes(EN34_VOL1)) matchedVol1.push(EN34_VOL1);
       i += consumed;
       continue;
@@ -180,7 +212,7 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
             text = /_+/.test(text) ? fillBlank(text, suf) : `${text} (${suf})`;
             breakdown.push({ code: nextTok.slice(1), desc: suf });
           }
-          sentenceParts.push(`EMERGENCY: ${text}`);
+          sentenceParts.push(`EMERGENCY: ${cleanTacticalText(text)}`);
           i += 2;
           continue;
         }
@@ -219,7 +251,7 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
       const twoWord = `${tok} ${parts[i + 1]}`;
       if (signalsDB[twoWord]) {
         const entry = signalsDB[twoWord];
-        sentenceParts.push(entry.meaning);
+        sentenceParts.push(cleanTacticalText(entry.meaning));
         breakdown.push({ code: twoWord, desc: entry.meaning });
         checkVol1(tok, vol1Refs, matchedVol1);
         checkVol1(parts[i + 1], vol1Refs, matchedVol1);
@@ -238,7 +270,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
       while (i + consumed < parts.length) {
         const next = parts[i + consumed];
 
-        // Check if `next` is a valid suffix of the CURRENT signal BEFORE treating it as a new single-flag signal
         const isCurrentSuffix = Boolean(
           (entry.suffixes && entry.suffixes[next]) ||
           (entry.lists?.A && entry.lists.A[next]) ||
@@ -286,6 +317,15 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
           consumed++;
           continue;
         }
+
+        // Smart Call Sign Substitution: if meaning has "this unit or unit indicated", replace it with Call Sign (e.g. R1)
+        if (/this (?:unit|ship) or (?:unit|ship) indicated|unit indicated/i.test(meaningText) && /^[A-Z0-9]{2,5}$/.test(next) && !signalsDB[next]) {
+          meaningText = meaningText.replace(/this (?:unit|ship) or (?:unit|ship) indicated|unit indicated/i, next);
+          breakdown.push({ code: next, desc: `Call Sign / Unit: ${next}` });
+          consumed++;
+          continue;
+        }
+
         break;
       }
 
@@ -293,7 +333,7 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
         meaningText += ` (${extraDetails.join(", ")})`;
       }
 
-      sentenceParts.push(meaningText);
+      sentenceParts.push(cleanTacticalText(meaningText));
       checkVol1(tok, vol1Refs, matchedVol1);
       checkVol1(tok.slice(0, 2), vol1Refs, matchedVol1);
       i += consumed;
