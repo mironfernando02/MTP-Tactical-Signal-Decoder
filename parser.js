@@ -1,8 +1,8 @@
 const GOVERNING_PENNANTS = {
   PREP: "Prepare to",
   INT: "Question / Inquiry:",
-  NEGAT: "Cease / Do not (Negative):",
-  EMERG: "EMERGENCY (Act as soon as understood):"
+  NEGAT: "Do not / Cease:",
+  EMERG: "EMERGENCY (Act immediately):"
 };
 
 const GOVERNING_GROUPS = {
@@ -15,17 +15,17 @@ const GOVERNING_GROUPS = {
   BG: "My present intention is to",
   BH: "Request permission to",
   BI: "Action is not being carried out (or I am not)",
-  BJ: "If you desire",
-  BK: "When you desire",
-  BL: "When ready",
-  BM: "Enemy/opponent is or I am being",
-  BN: "When able",
+  BJ: "If you desire,",
+  BK: "When you desire,",
+  BL: "When ready,",
+  BM: "Enemy/opponent is (or I am being)",
+  BN: "When able,",
   BT: "All following signals governed by time/execute:",
   BU: "Unable to",
-  BV: "Supplementary Table action/info:",
-  BX: "[End of governed group series]",
-  BY: "Report when action completed",
-  BZ: "Well done"
+  BV: "Supplementary Table:",
+  BX: "[End of governed series]",
+  BY: "Report when action completed:",
+  BZ: "Well done."
 };
 
 function parseSignal(rawInput, signalsDB, vol1Refs) {
@@ -36,42 +36,71 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
   const sentenceParts = [];
   const matchedVol1 = [];
 
-  // Special Handling for TURN / CORPEN / SPEED / FORM / STATION / SCREEN
-  const turnMatch = input.match(/^TURN\s+(PORT|STBD)\s+(\d{1,3})(?:\s+ANS)?$/);
+  // 1. Special Maneuvering Patterns (TURN, CORPEN, SPEED, SCREEN)
+  const turnMatch = input.match(/^(?:(PREP|INT|NEGAT|EMERG)\s+)?TURN\s+(PORT|STBD)\s+(\d{1,3})(?:\s+ANS)?$/);
   if (turnMatch) {
-    const dir = turnMatch[1] === "PORT" ? "port" : "starboard";
-    const num = turnMatch[2];
+    const gov = turnMatch[1] ? GOVERNING_PENNANTS[turnMatch[1]] + " " : "";
+    const dir = turnMatch[2] === "PORT" ? "port" : "starboard";
+    const num = turnMatch[3];
     const hasAns = input.includes("ANS");
-    let amount = num.length === 3 ? `to true course ${num}°` : `${parseInt(num) * 10 + (hasAns ? 5 : 0)}°`;
-    sentenceParts.push(`Turn together to ${dir} ${amount}.`);
-    breakdown.push({ code: "TURN", desc: "Turn together action pennant" });
-    breakdown.push({ code: turnMatch[1], desc: `Direction: ${dir}` });
+    const amount = num.length === 3 ? `to true course ${num}°` : `${parseInt(num) * 10 + (hasAns ? 5 : 0)}°`;
+    if (turnMatch[1]) breakdown.push({ code: turnMatch[1], desc: GOVERNING_PENNANTS[turnMatch[1]] });
+    breakdown.push({ code: "TURN", desc: "Turn together" });
+    breakdown.push({ code: turnMatch[2], desc: `Direction: ${dir}` });
     breakdown.push({ code: num + (hasAns ? " ANS" : ""), desc: amount });
-    if (vol1Refs["TURN"]) matchedVol1.push(vol1Refs["TURN"]);
-    return { fullMeaning: sentenceParts.join(" "), breakdown, vol1: matchedVol1 };
+    checkVol1("TURN", vol1Refs, matchedVol1);
+    return { fullMeaning: `${gov}Turn together to ${dir} ${amount}.`, breakdown, vol1: matchedVol1 };
   }
 
-  // Split into segments by space or tackline while keeping track of structure
+  const corpenWheel = input.match(/^(?:(PREP|INT|NEGAT|EMERG)\s+)?CORPEN\s+(PORT|STBD)\s+(\d{1,3})(?:\s+ANS)?$/);
+  if (corpenWheel) {
+    const gov = corpenWheel[1] ? GOVERNING_PENNANTS[corpenWheel[1]] + " " : "";
+    const dir = corpenWheel[2] === "PORT" ? "port" : "starboard";
+    const num = corpenWheel[3];
+    const hasAns = input.includes("ANS");
+    const amount = num.length === 3 ? `to true course ${num}°` : `${parseInt(num) * 10 + (hasAns ? 5 : 0)}°`;
+    if (corpenWheel[1]) breakdown.push({ code: corpenWheel[1], desc: GOVERNING_PENNANTS[corpenWheel[1]] });
+    breakdown.push({ code: "CORPEN", desc: "Alter course by wheeling" });
+    breakdown.push({ code: corpenWheel[2], desc: `Direction: ${dir}` });
+    breakdown.push({ code: num + (hasAns ? " ANS" : ""), desc: amount });
+    checkVol1("CORPEN", vol1Refs, matchedVol1);
+    return { fullMeaning: `${gov}Alter course by wheeling to ${dir} ${amount}.`, breakdown, vol1: matchedVol1 };
+  }
+
+  const speedMatch = input.match(/^(?:(PREP|INT|NEGAT)\s+)?SPEED(?:\s+H)?\s+(\d{1,2})(?:\s+ANS(?:\s+(\d))?)?$/);
+  if (speedMatch) {
+    const gov = speedMatch[1] ? GOVERNING_PENNANTS[speedMatch[1]] + " " : "";
+    let kts = speedMatch[2];
+    if (input.includes("ANS")) kts += speedMatch[3] ? `.${speedMatch[3]}` : ".5";
+    const isH = input.includes("SPEED H");
+    const msg = isH ? `${gov}Proceed at speed ${kts} knots.` : `${gov}Guide proceed at speed ${kts} knots; other ships maintain station.`;
+    breakdown.push({ code: isH ? "SPEED H" : "SPEED", desc: isH ? "Proceed at speed" : "Guide proceed at speed" });
+    breakdown.push({ code: kts + " kt", desc: `${kts} knots` });
+    return { fullMeaning: msg, breakdown, vol1: matchedVol1 };
+  }
+
+  // 2. General Token-by-Token Smart Parser
   const parts = input.split(/[\s-]+/).filter(Boolean);
   let i = 0;
 
   while (i < parts.length) {
     const tok = parts[i];
 
-    // 1. Governing Pennants
+    // Governing Pennants
     if (GOVERNING_PENNANTS[tok]) {
-      // Check if EMERG + next letter/digit is in DB (e.g. EMERG Q2 -> EMERG Q)
       if (tok === "EMERG" && i + 1 < parts.length) {
         const nextTok = parts[i + 1];
         const emKey = `EMERG ${nextTok[0]}`;
         if (signalsDB[emKey]) {
           const entry = signalsDB[emKey];
           let text = entry.meaning;
-          if (nextTok.length > 1 && entry.suffixes && entry.suffixes[nextTok.slice(1)]) {
-            text += ` [${entry.suffixes[nextTok.slice(1)]}]`;
+          breakdown.push({ code: emKey, desc: entry.meaning });
+          if (nextTok.length > 1 && entry.suffixes?.[nextTok.slice(1)]) {
+            const suf = entry.suffixes[nextTok.slice(1)];
+            text = text.includes("____") ? text.replace("____", suf) : `${text} (${suf})`;
+            breakdown.push({ code: nextTok.slice(1), desc: suf });
           }
           sentenceParts.push(`EMERGENCY: ${text}`);
-          breakdown.push({ code: `EMERG ${nextTok}`, desc: text });
           i += 2;
           continue;
         }
@@ -82,7 +111,7 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
       continue;
     }
 
-    // 2. Governing Groups (BA - BZ)
+    // Governing Groups (BA - BZ)
     if (GOVERNING_GROUPS[tok]) {
       if (tok !== "BX") sentenceParts.push(GOVERNING_GROUPS[tok]);
       breakdown.push({ code: tok, desc: GOVERNING_GROUPS[tok] });
@@ -90,26 +119,26 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
       continue;
     }
 
-    // 3. Time Indicator (e.g. T1845 or 19T1845)
+    // Time Indicator (e.g. T1845)
     if (/^T\d{2,4}[A-Z]?$/.test(tok)) {
-      const timeStr = tok.slice(1);
-      const desc = `Commence at time ${timeStr.length === 2 ? timeStr + "00" : timeStr}`;
+      const t = tok.slice(1);
+      const desc = `at time ${t.length === 2 ? t + "00" : t}`;
       sentenceParts.push(desc);
-      breakdown.push({ code: tok, desc });
+      breakdown.push({ code: tok, desc: `Time indicator: ${desc}` });
       i++;
       continue;
     }
 
-    // 4. DESIG (Plain Text)
+    // DESIG (Plain Text)
     if (tok === "DESIG" && i + 1 < parts.length) {
       const literal = parts[i + 1];
       sentenceParts.push(`"${literal}"`);
-      breakdown.push({ code: `DESIG ${literal}`, desc: `Plain text / literal: ${literal}` });
+      breakdown.push({ code: `DESIG ${literal}`, desc: `Plain text: ${literal}` });
       i += 2;
       continue;
     }
 
-    // 5. Two-word Maneuvering Signals (e.g. FORM 3, STATION X, CORPEN N, G FORM)
+    // Two-word signals (e.g. FORM 3, STATION X, CORPEN N, G FORM)
     if (i + 1 < parts.length) {
       const twoWord = `${tok} ${parts[i + 1]}`;
       if (signalsDB[twoWord]) {
@@ -123,41 +152,54 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
       }
     }
 
-    // 6. Standard Vocabulary Signal (e.g. RS8, AD5, TA36, ED18, O, 5)
+    // Standard Signal Match (e.g. RS8, AD5, TA36, ED18, RE20, O, 5)
     if (signalsDB[tok]) {
       const entry = signalsDB[tok];
       let meaningText = entry.meaning;
+      breakdown.push({ code: tok, desc: entry.meaning });
       let consumed = 1;
+      const extraDetails = [];
 
-      // Check if following tokens are suffixes / List A / List B / List C
-      const appliedSuffixes = [];
       while (i + consumed < parts.length) {
         const next = parts[i + consumed];
-        if (GOVERNING_GROUPS[next] || GOVERNING_PENNANTS[next] || signalsDB[next]) break;
+        if (GOVERNING_GROUPS[next] || GOVERNING_PENNANTS[next] || signalsDB[next] || next === "DESIG") break;
 
-        // Combined suffix like "13P" or "8A" or "3A"
+        // Combined suffix like "13P", "8A", "3A"
         const combo = next.match(/^(\d{1,2})([A-Z])$/);
-        if (combo && entry.lists) {
-          const valA = entry.lists.A?.[combo[1]] || entry.suffixes?.[combo[1]];
-          const valB = entry.lists.B?.[combo[2]] || entry.suffixes?.[combo[2]];
+        if (combo) {
+          const valA = entry.lists?.A?.[combo[1]] || entry.suffixes?.[combo[1]];
+          const valB = entry.lists?.B?.[combo[2]] || entry.suffixes?.[combo[2]];
           if (valA || valB) {
-            if (valA) appliedSuffixes.push(valA);
-            if (valB) appliedSuffixes.push(valB);
-            breakdown.push({ code: next, desc: [valA, valB].filter(Boolean).join(" / ") });
+            if (valA) {
+              meaningText = meaningText.includes("____") ? meaningText.replace("____", valA) : meaningText;
+              if (!entry.meaning.includes("____")) extraDetails.push(valA);
+            }
+            if (valB) {
+              meaningText = meaningText.includes("____") ? meaningText.replace("____", valB) : meaningText;
+              if (!entry.meaning.includes("____")) extraDetails.push(valB);
+            }
+            breakdown.push({ code: next, desc: [valA, valB].filter(Boolean).join(" | ") });
             consumed++;
             continue;
           }
         }
+
         // Single suffix match
         if (entry.suffixes && entry.suffixes[next]) {
-          appliedSuffixes.push(entry.suffixes[next]);
-          breakdown.push({ code: next, desc: entry.suffixes[next] });
+          const sVal = entry.suffixes[next];
+          if (meaningText.includes("____")) {
+            meaningText = meaningText.replace("____", sVal);
+          } else {
+            extraDetails.push(sVal);
+          }
+          breakdown.push({ code: next, desc: sVal });
           consumed++;
           continue;
         }
-        // PORT / STBD modifier
+
+        // PORT / STBD
         if (next === "PORT" || next === "STBD") {
-          appliedSuffixes.push(`${next} side`);
+          extraDetails.push(`${next} side`);
           breakdown.push({ code: next, desc: `${next} side` });
           consumed++;
           continue;
@@ -165,31 +207,33 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
         break;
       }
 
-      if (appliedSuffixes.length > 0) {
-        meaningText += ` → [${appliedSuffixes.join(", ")}]`;
+      if (extraDetails.length > 0) {
+        meaningText += ` (${extraDetails.join(", ")})`;
       }
 
       sentenceParts.push(meaningText);
-      breakdown.unshift({ code: tok, desc: entry.meaning });
       checkVol1(tok, vol1Refs, matchedVol1);
       checkVol1(tok.slice(0, 2), vol1Refs, matchedVol1);
       i += consumed;
       continue;
     }
 
-    // 7. Fallback for numbers, bearings, ranges, or call signs
+    // Fallback for bearings, ranges, numbers
     if (/^\d{3}$/.test(tok)) {
-      sentenceParts.push(`bearing/course ${tok}°`);
-      breakdown.push({ code: tok, desc: `True bearing or course: ${tok}°` });
+      sentenceParts.push(`bearing ${tok}°`);
+      breakdown.push({ code: tok, desc: `True bearing / course: ${tok}°` });
+    } else if (/^\d{1,2}$/.test(tok)) {
+      sentenceParts.push(`value/range ${tok}`);
+      breakdown.push({ code: tok, desc: `Numeral parameter: ${tok}` });
     } else {
       sentenceParts.push(tok);
-      breakdown.push({ code: tok, desc: "Parameter / Call Sign / Value" });
+      breakdown.push({ code: tok, desc: "Unrecognized code / Call Sign" });
     }
     i++;
   }
 
   return {
-    fullMeaning: sentenceParts.join(" — "),
+    fullMeaning: sentenceParts.join(" ").replace(/\s+/g, " ").trim(),
     breakdown,
     vol1: matchedVol1
   };
