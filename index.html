@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MTP 1(D) Tactical Signal Decoder</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#0b132b" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>⚓ MTP 1(D) Decoder</h1>
+      <span id="db-status" class="badge">Core Signals Loaded</span>
+    </div>
+    <div class="header-actions">
+      <button id="theme-toggle" title="Toggle Night Bridge Red-Light Mode">🌙 Bridge Night</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="decoder">Decode</button>
+    <button class="tab" data-tab="encoder">Search / Encode</button>
+    <button class="tab" data-tab="flags">Flag Chart</button>
+    <button class="tab" data-tab="database">PDF Import</button>
+  </nav>
+
+  <main>
+    <!-- TAB 1: SMART DECODER -->
+    <section id="tab-decoder" class="tab-content active">
+      <div class="input-box">
+        <input type="text" id="signal-input" placeholder="e.g. PREP RS8-13P-31 PORT, TURN STBD 4 ANS, BG-TA36-ED18 BX" autocomplete="off" />
+        <button id="decode-btn">Decode</button>
+      </div>
+      <div class="quick-examples">
+        <span>Try:</span>
+        <button class="chip" data-sig="TURN STBD 4 ANS">TURN STBD 4 ANS</button>
+        <button class="chip" data-sig="PREP RS8-13P-31 PORT">PREP RS8-13P-31 PORT</button>
+        <button class="chip" data-sig="BG-TA36-ED18 BX">BG-TA36-ED18 BX</button>
+        <button class="chip" data-sig="EMERG Q2-345-10">EMERG Q2-345-10</button>
+        <button class="chip" data-sig="O">O (MOB)</button>
+      </div>
+
+      <div id="decode-result" class="hidden">
+        <div class="card highlight-card">
+          <h3>Decoded Meaning</h3>
+          <p id="full-meaning" class="big-meaning"></p>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h3>Visual Flag Hoist</h3>
+              <label class="toggle-sub">
+                <input type="checkbox" id="use-substitutes" /> Use Substitutes
+              </label>
+            </div>
+            <div id="flag-hoist-container" class="hoist-box"></div>
+          </div>
+
+          <div class="card">
+            <h3>Token Breakdown</h3>
+            <div id="token-breakdown"></div>
+          </div>
+        </div>
+
+        <div id="vol1-ref-card" class="card ref-card hidden">
+          <h3 id="vol1-ref-title">MTP 1(D) Vol. I Reference</h3>
+          <ul id="vol1-ref-list"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: REVERSE SEARCH / ENCODER -->
+    <section id="tab-encoder" class="tab-content">
+      <div class="input-box">
+        <input type="text" id="search-input" placeholder="Search by meaning (e.g. man overboard, anchor, helicopter, zigzag)..." />
+      </div>
+      <div id="search-results" class="results-list"></div>
+    </section>
+
+    <!-- TAB 3: FLAG CHART -->
+    <section id="tab-flags" class="tab-content">
+      <div id="all-flags-grid" class="flags-grid"></div>
+    </section>
+
+    <!-- TAB 4: OFFLINE PDF IMPORT -->
+    <section id="tab-database" class="tab-content">
+      <div class="card">
+        <h3>Import MTP 1(D) PDFs (100% Offline & Private)</h3>
+        <p class="muted">Your PDFs are processed directly on this device and saved to offline storage (IndexedDB). Nothing is uploaded to the internet.</p>
+
+        <div class="upload-group">
+          <label><strong>1. MTP 1(D), Volume II (Signals Book PDF)</strong></label>
+          <input type="file" id="pdf-vol2" accept="application/pdf" />
+          <button id="btn-import-vol2">Build Offline Signal Database</button>
+        </div>
+
+        <div class="upload-group">
+          <label><strong>2. MTP 1(D), Volume I (Procedures Book PDF - Optional for Search)</strong></label>
+          <input type="file" id="pdf-vol1" accept="application/pdf" />
+          <button id="btn-import-vol1">Index Vol. I Procedures</button>
+        </div>
+
+        <div id="progress-box" class="hidden">
+          <progress id="import-progress" value="0" max="100"></progress>
+          <p id="progress-text">Starting...</p>
+        </div>
+
+        <hr />
+        <div class="db-actions">
+          <button id="btn-clear-db" class="danger">Clear Offline Database</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="flags.js"></script>
+  <script src="parser.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
