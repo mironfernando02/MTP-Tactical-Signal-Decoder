@@ -50,6 +50,7 @@ const EN34_VOL1 = {
 function fillBlank(text, val) {
   return text
     .replace(/\s*_+\s*/, ` ${val} `)
+    .replace(/\(\s+/g, "(")
     .replace(/\s+([.,;)])/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
@@ -61,6 +62,8 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
 
   // Normalize accidental spaces like "EN 34" -> "EN34", "AD 5" -> "AD5"
   input = input.replace(/\b([A-Z]{2})\s+(\d{1,3})\b/g, "$1$2");
+  // Normalize "FLAG 5" or "FLAG5" -> "5", "FLAG O" -> "O"
+  input = input.replace(/\bFLAG\s*([A-Z0-9])\b/g, "$1");
 
   const breakdown = [];
   const sentenceParts = [];
@@ -126,7 +129,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
         const next = parts[i + consumed];
         const afterNext = parts[i + consumed + 1];
 
-        // Case 1: Combined like "AB1" or "CF1"
         const mFull = next.match(/^([A-P]+)([1-3])$/);
         if (mFull) {
           const threatNames = mFull[1].split("").map((ch) => EN34_THREATS[ch]).filter(Boolean);
@@ -138,7 +140,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
           continue;
         }
 
-        // Case 2: Spaced like "AB" followed by "1"
         if (/^[A-P]+$/.test(next) && afterNext && /^[1-3]$/.test(afterNext)) {
           const threatNames = next.split("").map((ch) => EN34_THREATS[ch]).filter(Boolean);
           const sev = EN34_SEVERITY[afterNext];
@@ -149,7 +150,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
           continue;
         }
 
-        // Case 3: Severity only like "3" (WHITE)
         if (/^[1-3]$/.test(next)) {
           const sev = EN34_SEVERITY[next];
           const phrase = `Threat warning ${sev}`;
