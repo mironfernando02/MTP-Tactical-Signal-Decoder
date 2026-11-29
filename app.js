@@ -64,6 +64,7 @@ const VOL1_REFS = {
 };
 
 let signalsDB = { ...CORE_SIGNALS };
+let vol1Index = [];
 
 // IndexedDB Helper
 const DB_NAME = "MTP_Offline_DB";
@@ -99,16 +100,24 @@ async function loadFromDB(key) {
   });
 }
 
+function updateStatusBadge() {
+  const sigCount = Object.keys(signalsDB).length;
+  const vol1Count = vol1Index.length;
+  let txt = `${sigCount} Signals`;
+  if (vol1Count > 0) txt += ` • ${vol1Count} Vol. I Articles`;
+  document.getElementById("db-status").textContent = `${txt} Offline`;
+}
+
 async function init() {
   const savedSignals = await loadFromDB("signals");
-  if (savedSignals) {
-    signalsDB = { ...CORE_SIGNALS, ...savedSignals };
-    document.getElementById("db-status").textContent = `${Object.keys(signalsDB).length} Signals Offline`;
-  }
+  if (savedSignals) signalsDB = { ...CORE_SIGNALS, ...savedSignals };
+  const savedVol1 = await loadFromDB("vol1");
+  if (savedVol1) vol1Index = savedVol1;
+
+  updateStatusBadge();
   renderFlagChart();
 }
 
-// Reconstruct proper visual lines from PDF.js items using Y/X coordinates
 function extractLinesFromPage(content) {
   const rows = [];
   for (const item of content.items) {
@@ -187,18 +196,35 @@ document.querySelectorAll(".chip").forEach((c) => {
   });
 });
 
+// Search both Vol. II Signals & Vol. I Procedures
 document.getElementById("search-input").addEventListener("input", (e) => {
   const q = e.target.value.trim().toLowerCase();
   const box = document.getElementById("search-results");
   if (q.length < 2) { box.innerHTML = ""; return; }
 
-  const matches = Object.values(signalsDB)
+  const sigMatches = Object.values(signalsDB)
     .filter((s) => s.code.toLowerCase().includes(q) || s.meaning.toLowerCase().includes(q))
-    .slice(0, 40);
+    .slice(0, 30);
 
-  box.innerHTML = matches.length
-    ? matches.map((m) => `<div class="result-item" onclick="selectSignal('${m.code}')"><strong>${m.code}</strong> <small class="muted">(${m.chapter || ""})</small><br>${m.meaning}</div>`).join("")
-    : `<p class="muted">No matching signals found.</p>`;
+  const vol1Matches = vol1Index
+    .filter((a) => a.title.toLowerCase().includes(q) || a.text.toLowerCase().includes(q))
+    .slice(0, 15);
+
+  let html = "";
+  if (sigMatches.length) {
+    html += `<h4 style="color:var(--accent); margin:6px 0;">Vol. II Tactical Signals</h4>`;
+    html += sigMatches.map((m) =>
+      `<div class="result-item" onclick="selectSignal('${m.code}')"><strong>${m.code}</strong> <small class="muted">(${m.chapter || ""})</small><br>${m.meaning}</div>`
+    ).join("");
+  }
+  if (vol1Matches.length) {
+    html += `<h4 style="color:var(--accent); margin:12px 0 6px;">Vol. I Procedures & Doctrine</h4>`;
+    html += vol1Matches.map((v) =>
+      `<div class="result-item"><strong>${v.title}</strong> <small class="muted">(Page ${v.page})</small><br><small>${v.text.slice(0, 260)}...</small></div>`
+    ).join("");
+  }
+
+  box.innerHTML = html || `<p class="muted">No matching signals or procedures found.</p>`;
 });
 
 window.selectSignal = function (code) {
@@ -216,76 +242,137 @@ function renderFlagChart() {
   }).join("");
 }
 
-// Improved Client-Side PDF.js Extractor
-document.getElementById("btn-import-vol2").addEventListener("click", async () => {
-  const file = document.getElementById("pdf-vol2").files[0];
-  if (!file) return alert("Please select MTP 1(D) Vol. II PDF first.");
+// SINGLE BUTTON: Import both Vol. II & Vol. I PDFs
+document.getElementById("btn-import-all").addEventListener("click", async () => {
+  const fileVol2 = document.getElementById("pdf-vol2").files[0];
+  const fileVol1 = document.getElementById("pdf-vol1").files[0];
 
+  if (!fileVol2 && !fileVol1) {
+    return alert("Please select at least one PDF (Vol. II and/or Vol. I).");
+  }
+
+  const btn = document.getElementById("btn-import-all");
   const pBox = document.getElementById("progress-box");
   const pBar = document.getElementById("import-progress");
   const pText = document.getElementById("progress-text");
+
+  btn.disabled = true;
   pBox.classList.remove("hidden");
+  pBar.value = 0;
 
-  const buffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
-  const total = pdf.numPages;
-  const extracted = {};
+  let summary = [];
 
-  const sigRegex = /^([A-Z]{2}\s?\d{1,3}|[1-4679][A-Z]|X[A-Z]{2}|EMERG(?:\s+[A-Z0-9])?|(?:FORM|STATION|TURN|CORPEN|SPEED|SCREEN)(?:\s+[A-Z0-9]{1,2})?|[A-Z]\s+(?:FORM|STATION|TURN|CORPEN|SPEED|SCREEN))\*?\s*(?:\.{2,}|—|-|\s)(.+)$/;
+  // 1. Process Volume II (Signals)
+  if (fileVol2) {
+    pText.textContent = "Loading Vol. II PDF...";
+    const buffer = await fileVol2.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+    const total = pdf.numPages;
+    const extracted = {};
 
-  let currentChapter = "VOL II";
-  for (let p = 75; p <= total; p++) {
-    pBar.value = Math.round((p / total) * 100);
-    pText.textContent = `Scanning Vol. II: Page ${p} of ${total}...`;
+    const sigRegex = /^([A-Z]{2}\s?\d{1,3}|[1-4679][A-Z]|X[A-Z]{2}|EMERG(?:\s+[A-Z0-9])?|(?:FORM|STATION|TURN|CORPEN|SPEED|SCREEN)(?:\s+[A-Z0-9]{1,2})?|[A-Z]\s+(?:FORM|STATION|TURN|CORPEN|SPEED|SCREEN))\*?\s*(?:\.{2,}|—|-|\s)(.+)$/;
+    let currentChapter = "VOL II";
 
-    const page = await pdf.getPage(p);
-    const content = await page.getTextContent();
-    const lines = extractLinesFromPage(content);
+    for (let p = 75; p <= total; p++) {
+      const pct = fileVol1 ? Math.round(((p - 74) / (total - 74)) * 50) : Math.round(((p - 74) / (total - 74)) * 100);
+      pBar.value = Math.min(pct, fileVol1 ? 50 : 99);
+      pText.textContent = `Scanning Vol. II (Signals): Page ${p} of ${total}...`;
 
-    if (lines.slice(0, 5).some((l) => l === "INDEX")) break;
+      const page = await pdf.getPage(p);
+      const content = await page.getTextContent();
+      const lines = extractLinesFromPage(content);
 
-    let currentCode = null;
-    for (const line of lines) {
-      if (!line || line === "NATO-UNCLASSIFIED" || line.startsWith("MTP 1(D)") || /^(ORIGINAL|CHANGE \d+)$/.test(line)) continue;
-      if (/^CHAPTER\s+\d+/.test(line)) { currentChapter = line; currentCode = null; continue; }
+      if (lines.slice(0, 5).some((l) => l === "INDEX")) break;
 
-      const m = line.match(sigRegex);
-      if (m && m[2].replace(/[\.\s]/g, "").length > 2) {
-        currentCode = m[1].replace(/^([A-Z]{2})\s+(\d+)/, "$1$2").trim();
-        extracted[currentCode] = {
-          code: currentCode,
-          chapter: currentChapter,
-          page: p,
-          meaning: m[2].replace(/^[\.\s]+/, "").trim(),
-          suffixes: {},
-          lists: { A: {}, B: {} }
-        };
-      } else if (currentCode) {
-        const smNum = line.match(/^(\d{1,2})\.\s+(.+)$/);
-        const smLet = line.match(/^([A-Z])\.\s+(.+)$/);
-        if (smNum) {
-          extracted[currentCode].suffixes[smNum[1]] = smNum[2].trim();
-          extracted[currentCode].lists.A[smNum[1]] = smNum[2].trim();
-        } else if (smLet) {
-          extracted[currentCode].suffixes[smLet[1]] = smLet[2].trim();
-          extracted[currentCode].lists.B[smLet[1]] = smLet[2].trim();
-        } else if (Object.keys(extracted[currentCode].suffixes).length === 0 && !line.startsWith("Example")) {
-          extracted[currentCode].meaning += " " + line;
+      let currentCode = null;
+      for (const line of lines) {
+        if (!line || line === "NATO-UNCLASSIFIED" || line.startsWith("MTP 1(D)") || /^(ORIGINAL|CHANGE \d+)$/.test(line)) continue;
+        if (/^CHAPTER\s+\d+/.test(line)) { currentChapter = line; currentCode = null; continue; }
+
+        const m = line.match(sigRegex);
+        if (m && m[2].replace(/[\.\s]/g, "").length > 2) {
+          currentCode = m[1].replace(/^([A-Z]{2})\s+(\d+)/, "$1$2").trim();
+          extracted[currentCode] = {
+            code: currentCode,
+            chapter: currentChapter,
+            page: p,
+            meaning: m[2].replace(/^[\.\s]+/, "").trim(),
+            suffixes: {},
+            lists: { A: {}, B: {} }
+          };
+        } else if (currentCode) {
+          const smNum = line.match(/^(\d{1,2})\.\s+(.+)$/);
+          const smLet = line.match(/^([A-Z])\.\s+(.+)$/);
+          if (smNum) {
+            extracted[currentCode].suffixes[smNum[1]] = smNum[2].trim();
+            extracted[currentCode].lists.A[smNum[1]] = smNum[2].trim();
+          } else if (smLet) {
+            extracted[currentCode].suffixes[smLet[1]] = smLet[2].trim();
+            extracted[currentCode].lists.B[smLet[1]] = smLet[2].trim();
+          } else if (Object.keys(extracted[currentCode].suffixes).length === 0 && !line.startsWith("Example")) {
+            extracted[currentCode].meaning += " " + line;
+          }
         }
       }
     }
+
+    signalsDB = { ...CORE_SIGNALS, ...extracted };
+    await saveToDB("signals", signalsDB);
+    summary.push(`${Object.keys(signalsDB).length} Vol. II Signals`);
   }
 
-  signalsDB = { ...CORE_SIGNALS, ...extracted };
-  await saveToDB("signals", signalsDB);
-  document.getElementById("db-status").textContent = `${Object.keys(signalsDB).length} Signals Offline`;
-  pText.textContent = `Done! Saved ${Object.keys(signalsDB).length} signals to offline device storage.`;
+  // 2. Process Volume I (Procedures)
+  if (fileVol1) {
+    pText.textContent = "Loading Vol. I PDF...";
+    const buffer = await fileVol1.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+    const total = pdf.numPages;
+    const articles = [];
+    let currentArt = null;
+
+    for (let p = 45; p <= total; p++) {
+      const base = fileVol2 ? 50 : 0;
+      const span = fileVol2 ? 50 : 100;
+      pBar.value = Math.min(base + Math.round(((p - 44) / (total - 44)) * span), 99);
+      pText.textContent = `Scanning Vol. I (Procedures): Page ${p} of ${total}...`;
+
+      const page = await pdf.getPage(p);
+      const content = await page.getTextContent();
+      const lines = extractLinesFromPage(content);
+
+      if (lines.slice(0, 5).some((l) => l === "INDEX")) break;
+
+      for (const line of lines) {
+        if (!line || line.startsWith("MTP 1(D)") || /^(ORIGINAL|CHANGE \d+|NOT RELEASABLE)$/.test(line)) continue;
+        // Match Vol. I Article headers like "2250 MAN OVERBOARD" or "1430 GENERAL DEGREES OF READINESS"
+        const am = line.match(/^(\d{4,5})\s+([A-Z][A-Z0-9\s,\-\/()]{3,})$/);
+        if (am && !line.includes("SPARE") && !line.includes("NOT RELEASABLE")) {
+          if (currentArt && currentArt.text.length > 20) articles.push(currentArt);
+          currentArt = { page: p, title: `${am[1]} ${am[2].trim()}`, text: "" };
+        } else if (currentArt && currentArt.text.length < 1200) {
+          currentArt.text += " " + line;
+        }
+      }
+    }
+    if (currentArt && currentArt.text.length > 20) articles.push(currentArt);
+
+    vol1Index = articles;
+    await saveToDB("vol1", vol1Index);
+    summary.push(`${vol1Index.length} Vol. I Articles`);
+  }
+
+  pBar.value = 100;
+  updateStatusBadge();
+  pText.textContent = `Done! Saved offline: ${summary.join(" & ")}.`;
+  btn.disabled = false;
 });
 
 document.getElementById("btn-clear-db").addEventListener("click", async () => {
   await saveToDB("signals", null);
+  await saveToDB("vol1", null);
   signalsDB = { ...CORE_SIGNALS };
-  document.getElementById("db-status").textContent = "Core Signals Loaded";
+  vol1Index = [];
+  updateStatusBadge();
   alert("Offline database cleared.");
 });
 
