@@ -2,8 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MTP Tactical Signal Decoder</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>MTP 1(D) Tactical Signal Decoder</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%230b132b'/><g fill='none' stroke='%235bc0be' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'><circle cx='32' cy='14' r='5'/><line x1='32' y1='19' x2='32' y2='52'/><line x1='22' y1='27' x2='42' y2='27'/><path d='M14 36 C14 48 22 52 32 52 C42 52 50 48 50 36'/><polyline points='10,39 14,35 19,39'/><polyline points='45,39 50,35 54,39'/></g></svg>" />
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#0b132b" />
@@ -12,7 +15,7 @@
 <body>
   <header>
     <div class="brand">
-      <h1>⚓ MTP Decoder</h1>
+      <h1>⚓ MTP 1(D) Decoder</h1>
       <span id="db-status" class="badge">Core Signals Loaded</span>
     </div>
     <div class="header-actions">
@@ -22,7 +25,7 @@
 
   <nav class="tabs">
     <button class="tab active" data-tab="decoder">Decode</button>
-    <button class="tab" data-tab="encoder">Search / Encode</button>
+    <button class="tab" data-tab="encoder">Encode / Build</button>
     <button class="tab" data-tab="flags">Flag Chart</button>
     <button class="tab" data-tab="database">Database</button>
   </nav>
@@ -31,7 +34,7 @@
     <!-- TAB 1: SMART DECODER -->
     <section id="tab-decoder" class="tab-content active">
       <div class="input-box">
-        <input type="text" id="signal-input" placeholder="e.g. PREP RS8-13P-31 PORT, TURN STBD 4 ANS, EN10-1/R1-TA2-5" autocomplete="off" />
+        <input type="text" id="signal-input" placeholder="e.g. PREP RS8-13P-31 PORT, TURN STBD 4 ANS, TA2-11-33A-65F" autocomplete="off" />
         <button id="decode-btn">Decode</button>
       </div>
 
@@ -39,18 +42,17 @@
         <span>Try:</span>
         <button class="chip" data-sig="TURN STBD 4 ANS">TURN STBD 4 ANS</button>
         <button class="chip" data-sig="PREP RS8-13P-31 PORT">PREP RS8-13P-31 PORT</button>
-        <button class="chip" data-sig="EN10-1/R1-TA2-5">EN10-1/R1-TA2-5</button>
+        <button class="chip" data-sig="TA2-11-33A-65F">TA2-11-33A-65F</button>
         <button class="chip" data-sig="EN34-AB1">EN34-AB1</button>
-        <button class="chip" data-sig="FLAG 5-RE7-10">FLAG 5-RE7-10</button>
+        <button class="chip" data-sig="STATION 160-5">STATION 160-5</button>
       </div>
 
-      <!-- HOW TO TYPE GUIDE -->
-      <details class="syntax-guide" open>
+      <details class="syntax-guide">
         <summary>📖 Signal Type කරන නිවැරදි ක්‍රමය (Quick Syntax Guide)</summary>
         <div class="guide-grid">
           <div><strong>Governing Pennants:</strong> <code>PREP</code> (Prepare to), <code>INT</code> (Question), <code>NEGAT</code> (Do not/Cease), <code>EMERG</code> (Emergency) — <em>Ex: <code>PREP RS8-1</code></em></div>
           <div><strong>Governing Groups:</strong> <code>BA</code>–<code>BZ</code> (End series with <code>BX</code>) — <em>Ex: <code>BG-TA36-ED18 BX</code></em></div>
-          <div><strong>Call Signs:</strong> Use <code>/</code> or <code>-</code> or <code>DE</code> — <em>Ex: <code>EN10-1/R1</code> or <code>A9 DE 2Q</code></em></div>
+          <div><strong>Call Signs:</strong> Use <code>/</code> or <code>-</code> or <code>DE</code> — <em>Ex: <code>EN10-1/R1</code> or <code>2Q DE A9</code></em></div>
           <div><strong>Separators &amp; Modifiers:</strong> <code>-</code> (Tackline), <code>ANS</code> (½ or 5°), <code>T1845</code> (Time), <code>DESIG</code> (Plain text), <code>FLAG 5</code> (Single flag)</div>
         </div>
       </details>
@@ -85,11 +87,104 @@
       </div>
     </section>
 
-    <!-- TAB 2: REVERSE SEARCH / ENCODER -->
+    <!-- TAB 2: TABLE-AWARE ENCODER & INTERACTIVE SIGNAL BUILDER -->
     <section id="tab-encoder" class="tab-content">
       <div class="input-box">
-        <input type="text" id="search-input" placeholder="Search Vol. II signals & Vol. I procedures (e.g. anchor, helicopter, zigzag)..." />
+        <input type="text" id="search-input" placeholder="Search keyword or plain English (e.g. attack, towing, station 160, chaff)..." autocomplete="off" />
+        <button id="encode-btn">Search</button>
       </div>
+
+      <div class="quick-examples">
+        <span>Try:</span>
+        <button class="chip encode-chip" data-text="attack">attack</button>
+        <button class="chip encode-chip" data-text="I want towing assistance">I want towing assistance</button>
+        <button class="chip encode-chip" data-text="station 160">station 160</button>
+        <button class="chip encode-chip" data-text="Turn starboard 45">Turn starboard 45</button>
+        <button class="chip encode-chip" data-text="Air warning red">Air warning red</button>
+      </div>
+
+      <!-- INTERACTIVE SIGNAL BUILDER -->
+      <div id="signal-builder" class="builder-panel hidden">
+        <div class="builder-header">
+          <div>
+            <span class="badge" id="builder-chapter">CH</span>
+            <h3 id="builder-title" style="margin-top:6px;">Signal Builder</h3>
+            <p id="builder-meaning" class="muted"></p>
+          </div>
+          <button id="builder-close" class="btn-secondary" title="Close Builder">✕ Close</button>
+        </div>
+
+        <div class="builder-preview-bar">
+          <div class="preview-code-wrap">
+            <small class="muted">LIVE SIGNAL CODE</small>
+            <div id="builder-live-code" class="live-code-text"></div>
+          </div>
+          <div class="preview-actions">
+            <button id="builder-decode-btn">▶ Decode &amp; Flags</button>
+            <button id="builder-copy-btn" class="btn-secondary">📋 Copy</button>
+            <button id="builder-reset-btn" class="btn-secondary">↺ Reset</button>
+          </div>
+        </div>
+
+        <div class="builder-step">
+          <h4>1. Governing Prefix (Optional)</h4>
+          <div id="builder-prefixes" class="pill-group"></div>
+        </div>
+
+        <div id="builder-suffixes-wrap" class="builder-step hidden">
+          <h4>2. Signal Suffixes (Tap to Select / Deselect)</h4>
+          <div id="builder-suffixes"></div>
+        </div>
+
+        <div class="builder-step">
+          <div class="step-head">
+            <h4>3. Linked Supplementary Tables (A–Z)</h4>
+            <select id="builder-add-table" aria-label="Add Supplementary Table">
+              <option value="">+ Add any Table (A–Z)...</option>
+            </select>
+          </div>
+          <div id="builder-selected-tables" class="pill-group" style="margin-bottom:8px;"></div>
+          <div id="builder-tables-area"></div>
+        </div>
+
+        <div class="builder-step">
+          <h4>4. Tactical Parameters (Optional)</h4>
+          <div class="param-grid">
+            <label>Bearing (3 digits)
+              <input type="text" id="param-bearing" inputmode="numeric" maxlength="3" placeholder="e.g. 160" />
+            </label>
+            <label>Distance / Range
+              <input type="text" id="param-distance" inputmode="numeric" maxlength="4" placeholder="e.g. 5 or 10" />
+            </label>
+            <label>Side (PORT / STBD)
+              <select id="param-side">
+                <option value="">None</option>
+                <option value="PORT">PORT</option>
+                <option value="STBD">STBD</option>
+              </select>
+            </label>
+            <label>Time (HHMM → T1845)
+              <input type="text" id="param-time" inputmode="numeric" maxlength="5" placeholder="e.g. 1845" />
+            </label>
+            <label>Call Sign / Unit
+              <input type="text" id="param-callsign" maxlength="10" placeholder="e.g. R1 or D41" />
+            </label>
+            <label>Plain Text (DESIG)
+              <input type="text" id="param-desig" maxlength="24" placeholder="e.g. ALPHA" />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- CATEGORY SUB-TABS -->
+      <div id="search-subtabs" class="subtabs hidden">
+        <button class="subtab active" data-filter="all">All <span id="cnt-all" class="sub-cnt">0</span></button>
+        <button class="subtab" data-filter="signals">Signals <span id="cnt-signals" class="sub-cnt">0</span></button>
+        <button class="subtab" data-filter="actions">Action Tables <span id="cnt-actions" class="sub-cnt">0</span></button>
+        <button class="subtab" data-filter="tables">Supp. Tables <span id="cnt-tables" class="sub-cnt">0</span></button>
+        <button class="subtab" data-filter="vol1">Vol. I &amp; Terms <span id="cnt-vol1" class="sub-cnt">0</span></button>
+      </div>
+
       <div id="search-results" class="results-list"></div>
     </section>
 
@@ -102,7 +197,7 @@
     <section id="tab-database" class="tab-content">
       <div class="card">
         <h3>Load Offline Database (100% Private)</h3>
-        <p class="muted">Select your <strong>mtp_database.json</strong> file generated from Google Colab. It loads in 1 second and saves permanently offline on this device.</p>
+        <p class="muted">Select your <strong>mtp_database_v3.json</strong> file. It loads in 1 second and saves permanently offline on this device.</p>
 
         <div class="upload-group">
           <input type="file" id="json-file" accept=".json,application/json" />
