@@ -17,7 +17,7 @@ const SPECIAL_PENNANTS = [
 ];
 
 function getFlagSVG(symbol) {
-  const s = symbol.toUpperCase();
+  const s = String(symbol || "").toUpperCase();
   const W = 54, H = 36;
   let inner = `<rect width="${W}" height="${H}" fill="#2b2d42" stroke="#fff" stroke-width="1"/>
                <text x="27" y="23" font-size="11" font-weight="bold" fill="#fff" text-anchor="middle">${s}</text>`;
@@ -72,7 +72,7 @@ function getFlagSVG(symbol) {
 }
 
 function buildHoistSymbols(rawSignal, useSubstitutes = false) {
-  let clean = rawSignal.toUpperCase().trim();
+  let clean = String(rawSignal || "").toUpperCase().trim();
   clean = clean.replace(/\bFLAG\s*([A-Z0-9])\b/g, "$1");
   const tokens = clean.split(/(\s+|-|\/)/).filter(t => t.trim() !== "");
   const items = [];
