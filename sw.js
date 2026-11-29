@@ -1,4 +1,4 @@
-const CACHE_NAME = "mtp-decoder-v15";
+const CACHE_NAME = "mtp-decoder-v16";
 const ASSETS = [
   "./",
   "./index.html",
@@ -43,7 +43,6 @@ self.addEventListener("fetch", (e) => {
     (e.request.headers.get("accept") || "").includes("text/html");
 
   if (isHTML) {
-    // Network first for HTML so updates appear smoothly, fallback to cache offline
     e.respondWith(
       fetch(e.request)
         .then((res) => {
@@ -56,7 +55,6 @@ self.addEventListener("fetch", (e) => {
     return;
   }
 
-  // Cache first for static assets (JS, CSS, manifest)
   e.respondWith(
     caches.match(e.request).then(
       (cached) =>
