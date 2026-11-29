@@ -1,8 +1,3 @@
-if (typeof pdfjsLib !== "undefined") {
-  pdfjsLib.GlobalWorkerOptions.workerSrc =
-    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-}
-
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(console.error);
 }
@@ -118,27 +113,6 @@ async function init() {
   renderFlagChart();
 }
 
-function extractLinesFromPage(content) {
-  const rows = [];
-  for (const item of content.items) {
-    const str = item.str;
-    if (!str || !str.trim()) continue;
-    const x = item.transform[4];
-    const y = item.transform[5];
-    let row = rows.find((r) => Math.abs(r.y - y) < 4);
-    if (!row) {
-      row = { y, items: [] };
-      rows.push(row);
-    }
-    row.items.push({ x, str });
-  }
-  rows.sort((a, b) => b.y - a.y);
-  return rows.map((r) => {
-    r.items.sort((a, b) => a.x - b.x);
-    return r.items.map((i) => i.str).join(" ").replace(/\s+/g, " ").trim();
-  });
-}
-
 // UI Tabs
 document.querySelectorAll(".tab").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -242,129 +216,30 @@ function renderFlagChart() {
   }).join("");
 }
 
-// SINGLE BUTTON: Import both Vol. II & Vol. I PDFs
-document.getElementById("btn-import-all").addEventListener("click", async () => {
-  const fileVol2 = document.getElementById("pdf-vol2").files[0];
-  const fileVol1 = document.getElementById("pdf-vol1").files[0];
+// Instant JSON Database Import
+document.getElementById("btn-import-json").addEventListener("click", async () => {
+  const file = document.getElementById("json-file").files[0];
+  if (!file) return alert("Please select mtp_database.json first.");
 
-  if (!fileVol2 && !fileVol1) {
-    return alert("Please select at least one PDF (Vol. II and/or Vol. I).");
-  }
+  const statusEl = document.getElementById("import-status");
+  try {
+    const text = await file.text();
+    const data = JSON.parse(text);
 
-  const btn = document.getElementById("btn-import-all");
-  const pBox = document.getElementById("progress-box");
-  const pBar = document.getElementById("import-progress");
-  const pText = document.getElementById("progress-text");
-
-  btn.disabled = true;
-  pBox.classList.remove("hidden");
-  pBar.value = 0;
-
-  let summary = [];
-
-  // 1. Process Volume II (Signals)
-  if (fileVol2) {
-    pText.textContent = "Loading Vol. II PDF...";
-    const buffer = await fileVol2.arrayBuffer();
-    const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
-    const total = pdf.numPages;
-    const extracted = {};
-
-    const sigRegex = /^([A-Z]{2}\s?\d{1,3}|[1-4679][A-Z]|X[A-Z]{2}|EMERG(?:\s+[A-Z0-9])?|(?:FORM|STATION|TURN|CORPEN|SPEED|SCREEN)(?:\s+[A-Z0-9]{1,2})?|[A-Z]\s+(?:FORM|STATION|TURN|CORPEN|SPEED|SCREEN))\*?\s*(?:\.{2,}|—|-|\s)(.+)$/;
-    let currentChapter = "VOL II";
-
-    for (let p = 75; p <= total; p++) {
-      const pct = fileVol1 ? Math.round(((p - 74) / (total - 74)) * 50) : Math.round(((p - 74) / (total - 74)) * 100);
-      pBar.value = Math.min(pct, fileVol1 ? 50 : 99);
-      pText.textContent = `Scanning Vol. II (Signals): Page ${p} of ${total}...`;
-
-      const page = await pdf.getPage(p);
-      const content = await page.getTextContent();
-      const lines = extractLinesFromPage(content);
-
-      if (lines.slice(0, 5).some((l) => l === "INDEX")) break;
-
-      let currentCode = null;
-      for (const line of lines) {
-        if (!line || line === "NATO-UNCLASSIFIED" || line.startsWith("MTP 1(D)") || /^(ORIGINAL|CHANGE \d+)$/.test(line)) continue;
-        if (/^CHAPTER\s+\d+/.test(line)) { currentChapter = line; currentCode = null; continue; }
-
-        const m = line.match(sigRegex);
-        if (m && m[2].replace(/[\.\s]/g, "").length > 2) {
-          currentCode = m[1].replace(/^([A-Z]{2})\s+(\d+)/, "$1$2").trim();
-          extracted[currentCode] = {
-            code: currentCode,
-            chapter: currentChapter,
-            page: p,
-            meaning: m[2].replace(/^[\.\s]+/, "").trim(),
-            suffixes: {},
-            lists: { A: {}, B: {} }
-          };
-        } else if (currentCode) {
-          const smNum = line.match(/^(\d{1,2})\.\s+(.+)$/);
-          const smLet = line.match(/^([A-Z])\.\s+(.+)$/);
-          if (smNum) {
-            extracted[currentCode].suffixes[smNum[1]] = smNum[2].trim();
-            extracted[currentCode].lists.A[smNum[1]] = smNum[2].trim();
-          } else if (smLet) {
-            extracted[currentCode].suffixes[smLet[1]] = smLet[2].trim();
-            extracted[currentCode].lists.B[smLet[1]] = smLet[2].trim();
-          } else if (Object.keys(extracted[currentCode].suffixes).length === 0 && !line.startsWith("Example")) {
-            extracted[currentCode].meaning += " " + line;
-          }
-        }
-      }
+    if (data.signals) {
+      signalsDB = { ...CORE_SIGNALS, ...data.signals };
+      await saveToDB("signals", signalsDB);
+    }
+    if (data.vol1) {
+      vol1Index = data.vol1;
+      await saveToDB("vol1", vol1Index);
     }
 
-    signalsDB = { ...CORE_SIGNALS, ...extracted };
-    await saveToDB("signals", signalsDB);
-    summary.push(`${Object.keys(signalsDB).length} Vol. II Signals`);
+    updateStatusBadge();
+    statusEl.textContent = `Success! Loaded ${Object.keys(signalsDB).length} signals & ${vol1Index.length} Vol. I articles offline.`;
+  } catch (err) {
+    statusEl.textContent = "Error: Invalid JSON file.";
   }
-
-  // 2. Process Volume I (Procedures)
-  if (fileVol1) {
-    pText.textContent = "Loading Vol. I PDF...";
-    const buffer = await fileVol1.arrayBuffer();
-    const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
-    const total = pdf.numPages;
-    const articles = [];
-    let currentArt = null;
-
-    for (let p = 45; p <= total; p++) {
-      const base = fileVol2 ? 50 : 0;
-      const span = fileVol2 ? 50 : 100;
-      pBar.value = Math.min(base + Math.round(((p - 44) / (total - 44)) * span), 99);
-      pText.textContent = `Scanning Vol. I (Procedures): Page ${p} of ${total}...`;
-
-      const page = await pdf.getPage(p);
-      const content = await page.getTextContent();
-      const lines = extractLinesFromPage(content);
-
-      if (lines.slice(0, 5).some((l) => l === "INDEX")) break;
-
-      for (const line of lines) {
-        if (!line || line.startsWith("MTP 1(D)") || /^(ORIGINAL|CHANGE \d+|NOT RELEASABLE)$/.test(line)) continue;
-        // Match Vol. I Article headers like "2250 MAN OVERBOARD" or "1430 GENERAL DEGREES OF READINESS"
-        const am = line.match(/^(\d{4,5})\s+([A-Z][A-Z0-9\s,\-\/()]{3,})$/);
-        if (am && !line.includes("SPARE") && !line.includes("NOT RELEASABLE")) {
-          if (currentArt && currentArt.text.length > 20) articles.push(currentArt);
-          currentArt = { page: p, title: `${am[1]} ${am[2].trim()}`, text: "" };
-        } else if (currentArt && currentArt.text.length < 1200) {
-          currentArt.text += " " + line;
-        }
-      }
-    }
-    if (currentArt && currentArt.text.length > 20) articles.push(currentArt);
-
-    vol1Index = articles;
-    await saveToDB("vol1", vol1Index);
-    summary.push(`${vol1Index.length} Vol. I Articles`);
-  }
-
-  pBar.value = 100;
-  updateStatusBadge();
-  pText.textContent = `Done! Saved offline: ${summary.join(" & ")}.`;
-  btn.disabled = false;
 });
 
 document.getElementById("btn-clear-db").addEventListener("click", async () => {
@@ -373,7 +248,7 @@ document.getElementById("btn-clear-db").addEventListener("click", async () => {
   signalsDB = { ...CORE_SIGNALS };
   vol1Index = [];
   updateStatusBadge();
-  alert("Offline database cleared.");
+  document.getElementById("import-status").textContent = "Offline database cleared.";
 });
 
 init();
