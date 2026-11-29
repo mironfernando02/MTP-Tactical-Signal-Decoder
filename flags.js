@@ -22,7 +22,6 @@ function getFlagSVG(symbol) {
   let inner = `<rect width="${W}" height="${H}" fill="#2b2d42" stroke="#fff" stroke-width="1"/>
                <text x="27" y="23" font-size="11" font-weight="bold" fill="#fff" text-anchor="middle">${s}</text>`;
 
-  // Standard NATO Alphabetical & Numeral Flag Patterns
   const patterns = {
     A: `<rect width="27" height="36" fill="#fff"/><polygon points="27,0 54,0 44,18 54,36 27,36" fill="#0038a8"/>`,
     B: `<polygon points="0,0 54,0 44,18 54,36 0,36" fill="#d90429"/>`,
@@ -73,12 +72,14 @@ function getFlagSVG(symbol) {
 }
 
 function buildHoistSymbols(rawSignal, useSubstitutes = false) {
-  const tokens = rawSignal.toUpperCase().trim().split(/(\s+|-)/).filter(t => t.trim() !== "");
+  let clean = rawSignal.toUpperCase().trim();
+  clean = clean.replace(/\bFLAG\s*([A-Z0-9])\b/g, "$1");
+  const tokens = clean.split(/(\s+|-|\/)/).filter(t => t.trim() !== "");
   const items = [];
   const seenInHoist = [];
 
   for (const tok of tokens) {
-    if (tok === "-") {
+    if (tok === "-" || tok === "/") {
       items.push({ type: "TACK" });
       continue;
     }
