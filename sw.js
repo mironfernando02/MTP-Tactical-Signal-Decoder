@@ -1,4 +1,4 @@
-const CACHE_NAME = "mtp-decoder-v3";
+const CACHE_NAME = "mtp-decoder-v4";
 const ASSETS = [
   "./",
   "./index.html",
@@ -6,9 +6,7 @@ const ASSETS = [
   "./flags.js",
   "./parser.js",
   "./app.js",
-  "./manifest.json",
-  "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
-  "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"
+  "./manifest.json"
 ];
 
 self.addEventListener("install", (e) => {
