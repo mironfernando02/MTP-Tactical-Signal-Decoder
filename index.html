@@ -76,7 +76,7 @@
     <!-- TAB 2: REVERSE SEARCH / ENCODER -->
     <section id="tab-encoder" class="tab-content">
       <div class="input-box">
-        <input type="text" id="search-input" placeholder="Search by meaning (e.g. man overboard, anchor, helicopter, zigzag)..." />
+        <input type="text" id="search-input" placeholder="Search Vol. II signals & Vol. I procedures (e.g. anchor, helicopter, zigzag)..." />
       </div>
       <div id="search-results" class="results-list"></div>
     </section>
@@ -90,18 +90,20 @@
     <section id="tab-database" class="tab-content">
       <div class="card">
         <h3>Import MTP 1(D) PDFs (100% Offline & Private)</h3>
-        <p class="muted">Your PDFs are processed directly on this device and saved to offline storage (IndexedDB). Nothing is uploaded to the internet.</p>
+        <p class="muted">Select one or both PDFs below and click the single button. Everything is processed on your device and saved offline.</p>
 
         <div class="upload-group">
           <label><strong>1. MTP 1(D), Volume II (Signals Book PDF)</strong></label>
           <input type="file" id="pdf-vol2" accept="application/pdf" />
-          <button id="btn-import-vol2">Build Offline Signal Database</button>
         </div>
 
         <div class="upload-group">
-          <label><strong>2. MTP 1(D), Volume I (Procedures Book PDF - Optional for Search)</strong></label>
+          <label><strong>2. MTP 1(D), Volume I (Procedures Book PDF)</strong></label>
           <input type="file" id="pdf-vol1" accept="application/pdf" />
-          <button id="btn-import-vol1">Index Vol. I Procedures</button>
+        </div>
+
+        <div class="upload-group">
+          <button id="btn-import-all">Build Offline Database (Import Selected PDFs)</button>
         </div>
 
         <div id="progress-box" class="hidden">
@@ -109,7 +111,7 @@
           <p id="progress-text">Starting...</p>
         </div>
 
-        <hr />
+        <hr style="margin: 18px 0; border-color: var(--border);" />
         <div class="db-actions">
           <button id="btn-clear-db" class="danger">Clear Offline Database</button>
         </div>
