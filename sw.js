@@ -1,4 +1,4 @@
-const CACHE_NAME = "mtp-decoder-v12";
+const CACHE_NAME = "mtp-decoder-v14";
 const ASSETS = [
   "./",
   "./index.html",
