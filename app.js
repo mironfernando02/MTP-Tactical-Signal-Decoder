@@ -61,6 +61,14 @@ const VOL1_REFS = {
 
 let signalsDB = { ...CORE_SIGNALS };
 let vol1Index = [];
+let signalIndexDB = [];
+let acronymsDB = {};
+let glossaryDB = {};
+
+function onEl(id, evt, handler) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener(evt, handler);
+}
 
 // IndexedDB Helper
 const DB_NAME = "MTP_Offline_DB";
@@ -145,20 +153,25 @@ function renderFlagChart() {
   }).join("");
 }
 
-// Render Flag Chart immediately so it never stays blank
 renderFlagChart();
 updateStatusBadge();
 
 async function init() {
   try {
-    const savedSignals = await loadFromDB("signals");
+    const [savedSignals, savedVol1, savedIdx, savedAcr, savedGlos] = await Promise.all([
+      loadFromDB("signals"),
+      loadFromDB("vol1"),
+      loadFromDB("signal_index"),
+      loadFromDB("acronyms"),
+      loadFromDB("glossary")
+    ]);
     if (savedSignals && typeof savedSignals === "object") {
       signalsDB = { ...CORE_SIGNALS, ...savedSignals };
     }
-    const savedVol1 = await loadFromDB("vol1");
-    if (Array.isArray(savedVol1)) {
-      vol1Index = savedVol1;
-    }
+    if (Array.isArray(savedVol1)) vol1Index = savedVol1;
+    if (Array.isArray(savedIdx)) signalIndexDB = savedIdx;
+    if (savedAcr && typeof savedAcr === "object") acronymsDB = savedAcr;
+    if (savedGlos && typeof savedGlos === "object") glossaryDB = savedGlos;
   } catch (err) {
     console.warn("Offline DB load warning:", err);
   }
@@ -170,55 +183,72 @@ document.querySelectorAll(".tab").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".tab, .tab-content").forEach((el) => el.classList.remove("active"));
     btn.classList.add("active");
-    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+    const target = document.getElementById(`tab-${btn.dataset.tab}`);
+    if (target) target.classList.add("active");
     if (btn.dataset.tab === "flags") renderFlagChart();
   });
 });
 
-document.getElementById("theme-toggle").addEventListener("click", () => {
+onEl("theme-toggle", "click", () => {
   document.body.classList.toggle("night-bridge");
 });
 
 function runDecode() {
-  const val = document.getElementById("signal-input").value.trim();
+  const inputEl = document.getElementById("signal-input");
+  if (!inputEl) return;
+  const val = inputEl.value.trim();
   if (!val) return;
   const res = parseSignal(val, signalsDB, VOL1_REFS);
   if (!res) return;
 
-  document.getElementById("decode-result").classList.remove("hidden");
-  document.getElementById("full-meaning").textContent = res.fullMeaning;
+  const resBox = document.getElementById("decode-result");
+  if (resBox) resBox.classList.remove("hidden");
+  const meaningEl = document.getElementById("full-meaning");
+  if (meaningEl) meaningEl.textContent = res.fullMeaning;
 
   const bd = document.getElementById("token-breakdown");
-  bd.innerHTML = res.breakdown
-    .map((b) => `<div class="token-row"><span class="token-code">${escapeHTML(b.code)}</span> ${escapeHTML(b.desc)}</div>`)
-    .join("");
+  if (bd) {
+    bd.innerHTML = res.breakdown
+      .map((b) => `<div class="token-row"><span class="token-code">${escapeHTML(b.code)}</span> ${escapeHTML(b.desc)}</div>`)
+      .join("");
+  }
 
-  const useSub = document.getElementById("use-substitutes").checked;
+  const subEl = document.getElementById("use-substitutes");
+  const useSub = subEl ? subEl.checked : false;
   const hoistItems = buildHoistSymbols(val, useSub);
-  document.getElementById("flag-hoist-container").innerHTML = hoistItems
-    .map((it) =>
-      it.type === "TACK"
-        ? `<div class="hoist-tack">— TACKLINE —</div>`
-        : `<div class="hoist-item">${getFlagSVG(it.symbol)}<div><strong>${escapeHTML(it.symbol)}</strong> — ${escapeHTML(it.name)}<br><small class="muted">${escapeHTML(it.morse)}</small></div></div>`
-    )
-    .join("");
+  const hoistBox = document.getElementById("flag-hoist-container");
+  if (hoistBox) {
+    hoistBox.innerHTML = hoistItems
+      .map((it) =>
+        it.type === "TACK"
+          ? `<div class="hoist-tack">— TACKLINE —</div>`
+          : `<div class="hoist-item">${getFlagSVG(it.symbol)}<div><strong>${escapeHTML(it.symbol)}</strong> — ${escapeHTML(it.name)}<br><small class="muted">${escapeHTML(it.morse)}</small></div></div>`
+      )
+      .join("");
+  }
 
   const refCard = document.getElementById("vol1-ref-card");
-  if (res.vol1 && res.vol1.length > 0) {
-    refCard.classList.remove("hidden");
-    document.getElementById("vol1-ref-title").textContent = res.vol1[0].title;
-    document.getElementById("vol1-ref-list").innerHTML = res.vol1[0].rules.map((r) => `<li>${escapeHTML(r)}</li>`).join("");
-  } else {
-    refCard.classList.add("hidden");
+  if (refCard) {
+    if (res.vol1 && res.vol1.length > 0) {
+      refCard.classList.remove("hidden");
+      const refTitle = document.getElementById("vol1-ref-title");
+      const refList = document.getElementById("vol1-ref-list");
+      if (refTitle) refTitle.textContent = res.vol1[0].title;
+      if (refList) refList.innerHTML = res.vol1[0].rules.map((r) => `<li>${escapeHTML(r)}</li>`).join("");
+    } else {
+      refCard.classList.add("hidden");
+    }
   }
 }
 
-document.getElementById("decode-btn").addEventListener("click", runDecode);
-document.getElementById("signal-input").addEventListener("keypress", (e) => { if (e.key === "Enter") runDecode(); });
-document.getElementById("use-substitutes").addEventListener("change", runDecode);
+onEl("decode-btn", "click", runDecode);
+onEl("signal-input", "keypress", (e) => { if (e.key === "Enter") runDecode(); });
+onEl("use-substitutes", "change", runDecode);
+
 document.querySelectorAll(".chip:not(.encode-chip)").forEach((c) => {
   c.addEventListener("click", () => {
-    document.getElementById("signal-input").value = c.dataset.sig;
+    const inp = document.getElementById("signal-input");
+    if (inp) inp.value = c.dataset.sig;
     runDecode();
   });
 });
@@ -236,7 +266,8 @@ const SYNONYMS = {
   assistant: "assistance", help: "assistance", support: "assistance",
   tow: "towing", left: "port", right: "stbd", starboard: "stbd",
   broken: "breakdown", mob: "overboard", sub: "submarine",
-  plane: "air", aircraft: "air", ship: "surface", boat: "surface"
+  plane: "air", aircraft: "air", ship: "surface", boat: "surface",
+  stations: "station", position: "station"
 };
 
 function escapeRegex(s) {
@@ -245,7 +276,7 @@ function escapeRegex(s) {
 
 function smartEncode(rawQuery) {
   let q = rawQuery.trim().toLowerCase();
-  if (q.length < 2) return { smartMatches: [], vol1Matches: [] };
+  if (q.length < 2) return { smartMatches: [], indexMatches: [], vol1Matches: [], termMatches: [] };
 
   let prefix = "";
   const govRules = [
@@ -271,6 +302,21 @@ function smartEncode(rawQuery) {
 
   const smartMatches = [];
 
+  // 1. Maneuvering: STATION bearing/distance (e.g. "station 160", "take station bearing 160")
+  const stationM = q.match(/\bstation\b.*?\b(\d{3})\b(?:.*?\b(\d{1,2})\s*(?:miles?|nm)\b)?/i);
+  if (stationM) {
+    const brg = stationM[1];
+    const dist = stationM[2] ? `-${stationM[2]}` : "";
+    const fullCode = `${prefix}STATION ${brg}${dist}`.trim();
+    smartMatches.push({
+      code: fullCode,
+      chapter: "CH 5 (STATIONING)",
+      meaning: `Take station on true bearing ${brg}° from Guide or unit indicated${stationM[2] ? `, distance ${stationM[2]} miles` : " at standard distance"}.`,
+      score: 110
+    });
+  }
+
+  // 2. Maneuvering: TURN / CORPEN
   const turnM = q.match(/(?:turn|wheel|corpen).*?\b(port|left|stbd|starboard|right)\b.*?\b(\d{1,3})\b/i);
   if (turnM) {
     const isWheel = /wheel|corpen/i.test(q);
@@ -289,10 +335,11 @@ function smartEncode(rawQuery) {
       code: fullCode,
       chapter: "MANEUVERING",
       meaning: `${isWheel ? "Alter course by wheeling" : "Turn together"} to ${dir} (${deg}°).`,
-      score: 100
+      score: 105
     });
   }
 
+  // 3. SPEED
   const speedM = q.match(/\b(?:speed|proceed at)\b.*?\b(\d{1,2})(?:\.(\d))?\b/i);
   if (speedM) {
     let spCode = speedM[1];
@@ -302,10 +349,11 @@ function smartEncode(rawQuery) {
       code: fullCode,
       chapter: "MANEUVERING",
       meaning: `Proceed at speed ${speedM[1]}${speedM[2] ? "." + speedM[2] : ""} knots.`,
-      score: 100
+      score: 105
     });
   }
 
+  // 4. EN34 Threat Warnings
   if (/\bwarning\b/i.test(q) && /\b(red|yellow|white)\b/i.test(q)) {
     const sevMap = { red: "1", yellow: "2", white: "3" };
     const sevWord = q.match(/\b(red|yellow|white)\b/i)[1].toLowerCase();
@@ -323,10 +371,11 @@ function smartEncode(rawQuery) {
       code: fullCode,
       chapter: "THREAT WARNING",
       meaning: `Threat Warning ${sevWord.toUpperCase()} (${letters || "General"}).`,
-      score: 100
+      score: 105
     });
   }
 
+  // 5. Score all signals + suffixes in signalsDB
   const rawWords = q.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
   const keywords = rawWords
     .filter((w) => !STOP_WORDS.has(w))
@@ -344,7 +393,7 @@ function smartEncode(rawQuery) {
       let matchedMainWords = 0;
       for (const kw of keywords) {
         const rx = new RegExp(`\\b${escapeRegex(kw)}`, "i");
-        if (rx.test(meanLow)) {
+        if (rx.test(meanLow) || rx.test(codeLow)) {
           score += 12;
           matchedMainWords++;
         }
@@ -356,7 +405,7 @@ function smartEncode(rawQuery) {
 
       if (sig.suffixes) {
         for (const [sKey, sVal] of Object.entries(sig.suffixes)) {
-          const sLow = sVal.toLowerCase();
+          const sLow = String(sVal).toLowerCase();
           let sScore = 0;
           for (const kw of keywords) {
             const rx = new RegExp(`\\b${escapeRegex(kw)}`, "i");
@@ -374,7 +423,7 @@ function smartEncode(rawQuery) {
         score += bestSuffixScore + (matchedMainWords > 0 ? 15 : 0);
       }
 
-      if (score >= 12) {
+      if (score >= 8) {
         const finalCode = `${prefix}${sig.code}${bestSuffixKey ? "-" + bestSuffixKey : ""}`.trim();
         const displayMeaning = bestSuffixVal
           ? `${sig.meaning} → [${bestSuffixKey}: ${bestSuffixVal}]`
@@ -391,19 +440,57 @@ function smartEncode(rawQuery) {
 
   smartMatches.sort((a, b) => b.score - a.score);
 
+  // 6. Search Official Vol. II Alphabetical Signal Index (3,734 entries)
+  const indexMatches = [];
+  if (signalIndexDB.length > 0 && keywords.length > 0) {
+    for (const item of signalIndexDB) {
+      const hay = `${item.keyword} ${item.phrase} ${item.signal}`.toLowerCase();
+      let sc = 0;
+      for (const kw of keywords) {
+        if (hay.includes(kw)) sc += 10;
+      }
+      if (sc >= 10) indexMatches.push({ ...item, score: sc });
+    }
+    indexMatches.sort((a, b) => b.score - a.score);
+  }
+
+  // 7. Search Vol. I Procedures
   const vol1Matches = vol1Index
     .filter((a) => a.title.toLowerCase().includes(q) || a.text.toLowerCase().includes(q))
-    .slice(0, 10);
+    .slice(0, 8);
 
-  return { smartMatches: smartMatches.slice(0, 15), vol1Matches };
+  // 8. Search Acronyms & Glossary
+  const termMatches = [];
+  for (const [k, v] of Object.entries(acronymsDB)) {
+    if (k.toLowerCase() === q || k.toLowerCase().includes(q) || v.toLowerCase().includes(q)) {
+      termMatches.push({ term: k, def: v, type: "Acronym" });
+      if (termMatches.length >= 6) break;
+    }
+  }
+  for (const [k, v] of Object.entries(glossaryDB)) {
+    if (k.toLowerCase().includes(q)) {
+      termMatches.push({ term: k, def: v, type: "Glossary" });
+      if (termMatches.length >= 10) break;
+    }
+  }
+
+  return {
+    smartMatches: smartMatches.slice(0, 15),
+    indexMatches: indexMatches.slice(0, 10),
+    vol1Matches,
+    termMatches
+  };
 }
 
 function runEncodeSearch() {
-  const q = document.getElementById("search-input").value.trim();
+  const inputEl = document.getElementById("search-input");
   const box = document.getElementById("search-results");
+  if (!inputEl || !box) return;
+
+  const q = inputEl.value.trim();
   if (q.length < 2) { box.innerHTML = ""; return; }
 
-  const { smartMatches, vol1Matches } = smartEncode(q);
+  const { smartMatches, indexMatches, vol1Matches, termMatches } = smartEncode(q);
   let html = "";
 
   if (smartMatches.length) {
@@ -417,10 +504,28 @@ function runEncodeSearch() {
     ).join("");
   }
 
+  if (indexMatches.length) {
+    html += `<h4 style="color:var(--accent); margin:14px 0 6px;">Vol. II Official Signal Index Matches</h4>`;
+    html += indexMatches.map((im) =>
+      `<div class="result-item" data-code="${escapeHTML(im.signal)}">
+        <strong style="color:var(--accent);">${escapeHTML(im.signal)}</strong>
+        <small class="muted">(Page ${escapeHTML(im.page)})</small><br>
+        ${escapeHTML(im.phrase)}
+      </div>`
+    ).join("");
+  }
+
   if (vol1Matches.length) {
     html += `<h4 style="color:var(--accent); margin:14px 0 6px;">Vol. I Procedures &amp; Doctrine</h4>`;
     html += vol1Matches.map((v) =>
       `<div class="result-item"><strong>${escapeHTML(v.title)}</strong> <small class="muted">(Page ${escapeHTML(v.page)})</small><br><small>${escapeHTML(v.text.slice(0, 260))}...</small></div>`
+    ).join("");
+  }
+
+  if (termMatches.length) {
+    html += `<h4 style="color:var(--accent); margin:14px 0 6px;">Acronyms &amp; Glossary</h4>`;
+    html += termMatches.map((t) =>
+      `<div class="result-item"><strong>${escapeHTML(t.term)}</strong> <small class="muted">(${escapeHTML(t.type)})</small><br><small>${escapeHTML(t.def)}</small></div>`
     ).join("");
   }
 
@@ -433,29 +538,35 @@ function runEncodeSearch() {
   });
 }
 
-document.getElementById("search-input").addEventListener("input", runEncodeSearch);
-document.getElementById("encode-btn").addEventListener("click", runEncodeSearch);
-document.getElementById("search-input").addEventListener("keypress", (e) => { if (e.key === "Enter") runEncodeSearch(); });
+onEl("search-input", "input", runEncodeSearch);
+onEl("encode-btn", "click", runEncodeSearch);
+onEl("search-input", "keypress", (e) => { if (e.key === "Enter") runEncodeSearch(); });
 
 document.querySelectorAll(".encode-chip").forEach((c) => {
   c.addEventListener("click", () => {
-    document.getElementById("search-input").value = c.dataset.text;
+    const inp = document.getElementById("search-input");
+    if (inp) inp.value = c.dataset.text;
     runEncodeSearch();
   });
 });
 
 window.selectSignal = function (code) {
-  document.getElementById("signal-input").value = code;
-  document.querySelector('.tab[data-tab="decoder"]').click();
+  const inp = document.getElementById("signal-input");
+  if (inp) inp.value = code;
+  const decTab = document.querySelector('.tab[data-tab="decoder"]');
+  if (decTab) decTab.click();
   runDecode();
 };
 
-// Instant JSON Database Import
-document.getElementById("btn-import-json").addEventListener("click", async () => {
-  const file = document.getElementById("json-file").files[0];
-  if (!file) return alert("Please select mtp_database.json first.");
+// Instant JSON Database Import (supports v1, v2, and v3 JSON)
+onEl("btn-import-json", "click", async () => {
+  const fileInput = document.getElementById("json-file");
+  const file = fileInput?.files?.[0];
+  if (!file) return alert("Please select mtp_database_v3.json first.");
 
   const statusEl = document.getElementById("import-status");
+  if (statusEl) statusEl.textContent = "Loading offline database...";
+
   try {
     const text = await file.text();
     const data = JSON.parse(text);
@@ -464,27 +575,55 @@ document.getElementById("btn-import-json").addEventListener("click", async () =>
       signalsDB = { ...CORE_SIGNALS, ...data.signals };
       await saveToDB("signals", signalsDB);
     }
-    if (data.vol1) {
+    if (Array.isArray(data.vol1)) {
       vol1Index = data.vol1;
       await saveToDB("vol1", vol1Index);
     }
+    if (Array.isArray(data.signal_index)) {
+      signalIndexDB = data.signal_index;
+      await saveToDB("signal_index", signalIndexDB);
+    }
+    if (data.acronyms) {
+      acronymsDB = data.acronyms;
+      await saveToDB("acronyms", acronymsDB);
+    }
+    if (data.glossary) {
+      glossaryDB = data.glossary;
+      await saveToDB("glossary", glossaryDB);
+    }
+    if (data.tables) await saveToDB("tables", data.tables);
+    if (data.special_tables) await saveToDB("special_tables", data.special_tables);
 
     updateStatusBadge();
-    statusEl.textContent = `Success! Loaded ${Object.keys(signalsDB).length} signals & ${vol1Index.length} Vol. I articles offline.`;
+    if (statusEl) {
+      statusEl.textContent = `Success! Loaded ${Object.keys(signalsDB).length} signals, ${signalIndexDB.length} index entries & ${vol1Index.length} Vol. I articles offline.`;
+    }
   } catch (err) {
-    statusEl.textContent = "Error: Invalid JSON file.";
+    console.error(err);
+    if (statusEl) statusEl.textContent = "Error: Invalid JSON file.";
   }
 });
 
-document.getElementById("btn-clear-db").addEventListener("click", async () => {
+onEl("btn-clear-db", "click", async () => {
   try {
-    await saveToDB("signals", null);
-    await saveToDB("vol1", null);
+    await Promise.all([
+      saveToDB("signals", null),
+      saveToDB("vol1", null),
+      saveToDB("signal_index", null),
+      saveToDB("acronyms", null),
+      saveToDB("glossary", null),
+      saveToDB("tables", null),
+      saveToDB("special_tables", null)
+    ]);
   } catch (e) {}
   signalsDB = { ...CORE_SIGNALS };
   vol1Index = [];
+  signalIndexDB = [];
+  acronymsDB = {};
+  glossaryDB = {};
   updateStatusBadge();
-  document.getElementById("import-status").textContent = "Offline database cleared.";
+  const statusEl = document.getElementById("import-status");
+  if (statusEl) statusEl.textContent = "Offline database cleared.";
 });
 
 init();
