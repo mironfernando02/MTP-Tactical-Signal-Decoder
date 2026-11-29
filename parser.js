@@ -56,35 +56,32 @@ function fillBlank(text, val) {
     .trim();
 }
 
-// Converts raw MTP 1(D) book text into clean, readable tactical English
 function cleanTacticalText(raw) {
   let t = raw.trim();
 
-  // 1. Remove leading ALL-CAPS index header if followed by another sentence (e.g., "OPERATIONS. Enemy is..." -> "Enemy is...")
+  // 1. Remove leading ALL-CAPS index header if followed by another sentence
   t = t.replace(/^[A-Z0-9\s\/\-]+\.\s+(?=[A-Z][a-z])/, "");
 
-  // 2. Remove instructional sentences (e.g., "Type of enemy unit(s)... may be indicated from Table F.")
+  // 2. Remove instructional sentences
   t = t.replace(/[^.]*\b(may be indicated|may be used|may be added|See Article|Inferior to NEGAT|following DESIG)[^.]*\.?/gi, "");
 
   // 3. Remove "(from List A)", "(List B)", "(from Table F)" tags
   t = t.replace(/\(\s*(?:from\s+)?(?:List\s+[A-C]|Table\s+[A-Z])\s*\)/gi, "");
 
   // 4. Clean optional boilerplate inside parentheses after a filled blank
-  // e.g., "ATTACK (independently with weapon(s) or by using the method of attack indicated)." -> "Attack independently."
   t = t.replace(/\(\s*([^()]+?)\s+with weapon\(s\)[^)]*\)/gi, "$1");
   t = t.replace(/\(\s*([^()]+?)\s+rig or means[^)]*\)/gi, "$1");
 
-  // 5. Remove any remaining empty parentheses or leftover "(or ____)"
+  // 5. Remove empty parentheses or leftover "(or ____)"
   t = t.replace(/\(\s*(?:or\s+)?_+\s*\)/gi, "");
   t = t.replace(/\(\s*\)/g, "");
 
   // 6. Normalize spacing & punctuation
   t = t.replace(/\s+([.,;:])/g, "$1").replace(/\s+/g, " ").trim();
 
-  // 7. Convert leading ALL-CAPS action word to Title Case (e.g., "ATTACK independently" -> "Attack independently")
-  t = t.replace(/^([A-Z]{2,})(\b)/, (_, w, b) => w.charAt(0) + w.slice(1).toLowerCase() + b);
+  // 7. Convert leading ALL-CAPS action word to Title Case only if followed by lowercase words
+  t = t.replace(/^([A-Z]{2,})(\s+[a-z])/, (_, w, rest) => w.charAt(0) + w.slice(1).toLowerCase() + rest);
 
-  // Ensure it ends with a period
   if (t && !/[.!?]$/.test(t)) t += ".";
   return t;
 }
@@ -149,6 +146,16 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
 
   while (i < parts.length) {
     const tok = parts[i];
+
+    // Call Sign Heading: e.g., "A9 DE 2Q" -> "[To A9 from 2Q]"
+    if (i + 2 < parts.length && parts[i + 1] === "DE") {
+      const toCS = parts[i];
+      const fromCS = parts[i + 2];
+      sentenceParts.push(`[To ${toCS} from ${fromCS}]`);
+      breakdown.push({ code: `${toCS} DE ${fromCS}`, desc: `Call Signs — To: ${toCS}, From: ${fromCS}` });
+      i += 3;
+      continue;
+    }
 
     // Dedicated EN34 Handler
     if (tok === "EN34") {
@@ -318,7 +325,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
           continue;
         }
 
-        // Smart Call Sign Substitution: if meaning has "this unit or unit indicated", replace it with Call Sign (e.g. R1)
         if (/this (?:unit|ship) or (?:unit|ship) indicated|unit indicated/i.test(meaningText) && /^[A-Z0-9]{2,5}$/.test(next) && !signalsDB[next]) {
           meaningText = meaningText.replace(/this (?:unit|ship) or (?:unit|ship) indicated|unit indicated/i, next);
           breakdown.push({ code: next, desc: `Call Sign / Unit: ${next}` });
