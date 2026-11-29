@@ -1,31 +1,32 @@
-// Setup PDF.js Worker
 if (typeof pdfjsLib !== "undefined") {
   pdfjsLib.GlobalWorkerOptions.workerSrc =
     "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 }
 
-// Register Service Worker for 100% Offline PWA
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(console.error);
 }
 
-// Built-in Core Signals (works immediately even before PDF upload)
 const CORE_SIGNALS = {
   A: { code: "A", chapter: "CH 2", meaning: "DIVERS OR FRIENDLY EOD PERSONNEL DOWN.", suffixes: {} },
   B: { code: "B", chapter: "CH 2", meaning: "WEAPON PRACTICES / FUELING OR TRANSFERRING EXPLOSIVES.", suffixes: {} },
+  C: { code: "C", chapter: "CH 2", meaning: "AFFIRMATIVE (YES / PERMISSION GRANTED).", suffixes: {} },
   O: { code: "O", chapter: "CH 2", meaning: "MAN OVERBOARD.", suffixes: {} },
   "5": { code: "5", chapter: "CH 2", meaning: "BREAKDOWN: I have a breakdown or I am not under control.", suffixes: {} },
   TA36: { code: "TA36", chapter: "CH 33", meaning: "Show no light.", suffixes: {} },
-  ED18: { code: "ED18", chapter: "CH 18", meaning: "WEIGH ANCHOR.", suffixes: { "1": "Weigh second anchor", "2": "Secure anchors" } },
+  ED18: { code: "ED18", chapter: "CH 18", meaning: "Weigh anchor.", suffixes: { "1": "Weigh second anchor", "2": "Secure anchors" } },
   RS8: {
     code: "RS8", chapter: "CH 31",
-    meaning: "REPLENISH/TRANSFER (List A) by (List B) at (List C) transfer station.",
-    suffixes: { "1": "Ammunition", "13": "Movies", "31": "FWD", "32": "AMID", "33": "AFT" },
-    lists: { A: { "1": "Ammunition", "4": "Diesel oil", "13": "Movies", "14": "Personnel" }, B: { A: "Abeam", P: "Light line", S: "Probe coupling" } }
+    meaning: "Replenish/transfer ____ by ____ at ____ transfer station.",
+    suffixes: { "1": "Ammunition", "4": "Diesel oil", "13": "Movies", "14": "Personnel", "31": "FWD", "32": "AMID", "33": "AFT" },
+    lists: {
+      A: { "1": "Ammunition", "4": "Diesel oil", "13": "Movies", "14": "Personnel" },
+      B: { A: "Abeam", P: "Light line", S: "Probe coupling" }
+    }
   },
   "EMERG Q": {
     code: "EMERG Q", chapter: "CH 3",
-    meaning: "INVESTIGATING UNCLASSIFIED CONTACT which might be a submarine.",
+    meaning: "Investigating unclassified ____ contact which might be a submarine.",
     suffixes: { "1": "Visual", "2": "Radar", "3": "Sonobuoy" }
   }
 };
@@ -37,6 +38,13 @@ const VOL1_REFS = {
       "Reduced Tactical Diameter is used for turns of unspecified amount and emergency turns.",
       "Tactical Diameters: Carrier 2,500 yd (Red: 1,500) | Large ships 1,200 yd (Red: 1,000) | Small ships/Subs 800 yd (Red: 600).",
       "At night or low visibility, turns > 90° should be executed in 2 or more increments."
+    ]
+  },
+  CORPEN: {
+    title: "MTP 1(D) Vol. I — Wheeling Limits (Art. 2202–2221)",
+    rules: [
+      "Max Wheel: Single Column 180° | Line Abreast / Multiple Line 90° | Diamond 30°.",
+      "DO NOT wheel in Circular Formations or Line of Bearing."
     ]
   },
   O: {
@@ -56,7 +64,6 @@ const VOL1_REFS = {
 };
 
 let signalsDB = { ...CORE_SIGNALS };
-let vol1Index = [];
 
 // IndexedDB Helper
 const DB_NAME = "MTP_Offline_DB";
@@ -92,17 +99,35 @@ async function loadFromDB(key) {
   });
 }
 
-// Initialize App
 async function init() {
   const savedSignals = await loadFromDB("signals");
   if (savedSignals) {
     signalsDB = { ...CORE_SIGNALS, ...savedSignals };
     document.getElementById("db-status").textContent = `${Object.keys(signalsDB).length} Signals Offline`;
   }
-  const savedVol1 = await loadFromDB("vol1");
-  if (savedVol1) vol1Index = savedVol1;
-
   renderFlagChart();
+}
+
+// Reconstruct proper visual lines from PDF.js items using Y/X coordinates
+function extractLinesFromPage(content) {
+  const rows = [];
+  for (const item of content.items) {
+    const str = item.str;
+    if (!str || !str.trim()) continue;
+    const x = item.transform[4];
+    const y = item.transform[5];
+    let row = rows.find((r) => Math.abs(r.y - y) < 4);
+    if (!row) {
+      row = { y, items: [] };
+      rows.push(row);
+    }
+    row.items.push({ x, str });
+  }
+  rows.sort((a, b) => b.y - a.y);
+  return rows.map((r) => {
+    r.items.sort((a, b) => a.x - b.x);
+    return r.items.map((i) => i.str).join(" ").replace(/\s+/g, " ").trim();
+  });
 }
 
 // UI Tabs
@@ -114,12 +139,10 @@ document.querySelectorAll(".tab").forEach((btn) => {
   });
 });
 
-// Night Bridge Mode
 document.getElementById("theme-toggle").addEventListener("click", () => {
   document.body.classList.toggle("night-bridge");
 });
 
-// Decode Action
 function runDecode() {
   const val = document.getElementById("signal-input").value.trim();
   if (!val) return;
@@ -129,13 +152,11 @@ function runDecode() {
   document.getElementById("decode-result").classList.remove("hidden");
   document.getElementById("full-meaning").textContent = res.fullMeaning;
 
-  // Breakdown
   const bd = document.getElementById("token-breakdown");
   bd.innerHTML = res.breakdown
     .map((b) => `<div class="token-row"><span class="token-code">${b.code}</span> ${b.desc}</div>`)
     .join("");
 
-  // Visual Flag Hoist
   const useSub = document.getElementById("use-substitutes").checked;
   const hoistItems = buildHoistSymbols(val, useSub);
   document.getElementById("flag-hoist-container").innerHTML = hoistItems
@@ -146,7 +167,6 @@ function runDecode() {
     )
     .join("");
 
-  // Vol. I References
   const refCard = document.getElementById("vol1-ref-card");
   if (res.vol1 && res.vol1.length > 0) {
     refCard.classList.remove("hidden");
@@ -167,7 +187,6 @@ document.querySelectorAll(".chip").forEach((c) => {
   });
 });
 
-// Reverse Search / Encoder
 document.getElementById("search-input").addEventListener("input", (e) => {
   const q = e.target.value.trim().toLowerCase();
   const box = document.getElementById("search-results");
@@ -188,7 +207,6 @@ window.selectSignal = function (code) {
   runDecode();
 };
 
-// Render Flag Chart
 function renderFlagChart() {
   const grid = document.getElementById("all-flags-grid");
   const all = [...Object.keys(PHONETIC), ...SPECIAL_PENNANTS];
@@ -198,7 +216,7 @@ function renderFlagChart() {
   }).join("");
 }
 
-// Client-Side PDF.js Extractor for MTP 1(D) Vol. II
+// Improved Client-Side PDF.js Extractor
 document.getElementById("btn-import-vol2").addEventListener("click", async () => {
   const file = document.getElementById("pdf-vol2").files[0];
   if (!file) return alert("Please select MTP 1(D) Vol. II PDF first.");
@@ -213,7 +231,7 @@ document.getElementById("btn-import-vol2").addEventListener("click", async () =>
   const total = pdf.numPages;
   const extracted = {};
 
-  const sigRegex = /^([A-Z]{2}\s?\d{1,3}|[1-4679][A-Z]|X[A-Z]{2}|EMERG(?:\s+[A-Z0-9])?|(?:FORM|STATION|TURN|CORPEN|SPEED|SCREEN)(?:\s+[A-Z0-9]{1,2})?|[A-Z]\s+(?:FORM|STATION|TURN|CORPEN|SPEED|SCREEN))\s*(?:\.{2,}|—|-|\s{2,})(.+)$/;
+  const sigRegex = /^([A-Z]{2}\s?\d{1,3}|[1-4679][A-Z]|X[A-Z]{2}|EMERG(?:\s+[A-Z0-9])?|(?:FORM|STATION|TURN|CORPEN|SPEED|SCREEN)(?:\s+[A-Z0-9]{1,2})?|[A-Z]\s+(?:FORM|STATION|TURN|CORPEN|SPEED|SCREEN))\*?\s*(?:\.{2,}|—|-|\s)(.+)$/;
 
   let currentChapter = "VOL II";
   for (let p = 75; p <= total; p++) {
@@ -222,29 +240,38 @@ document.getElementById("btn-import-vol2").addEventListener("click", async () =>
 
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
-    const lines = content.items.map((it) => it.str).join("\n").split("\n");
+    const lines = extractLinesFromPage(content);
 
-    if (lines.slice(0, 5).some((l) => l.trim() === "INDEX")) break;
+    if (lines.slice(0, 5).some((l) => l === "INDEX")) break;
 
     let currentCode = null;
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line || line === "NATO-UNCLASSIFIED" || line.startsWith("MTP 1(D)")) continue;
-      if (/^CHAPTER\s+\d+/.test(line)) { currentChapter = line; continue; }
+    for (const line of lines) {
+      if (!line || line === "NATO-UNCLASSIFIED" || line.startsWith("MTP 1(D)") || /^(ORIGINAL|CHANGE \d+)$/.test(line)) continue;
+      if (/^CHAPTER\s+\d+/.test(line)) { currentChapter = line; currentCode = null; continue; }
 
       const m = line.match(sigRegex);
-      if (m) {
+      if (m && m[2].replace(/[\.\s]/g, "").length > 2) {
         currentCode = m[1].replace(/^([A-Z]{2})\s+(\d+)/, "$1$2").trim();
         extracted[currentCode] = {
           code: currentCode,
           chapter: currentChapter,
           page: p,
-          meaning: m[2].replace(/^\.+\s*/, "").trim(),
-          suffixes: {}
+          meaning: m[2].replace(/^[\.\s]+/, "").trim(),
+          suffixes: {},
+          lists: { A: {}, B: {} }
         };
-      } else if (currentCode && /^\d{1,2}\.\s+/.test(line)) {
-        const sm = line.match(/^(\d{1,2})\.\s+(.+)$/);
-        if (sm) extracted[currentCode].suffixes[sm[1]] = sm[2].trim();
+      } else if (currentCode) {
+        const smNum = line.match(/^(\d{1,2})\.\s+(.+)$/);
+        const smLet = line.match(/^([A-Z])\.\s+(.+)$/);
+        if (smNum) {
+          extracted[currentCode].suffixes[smNum[1]] = smNum[2].trim();
+          extracted[currentCode].lists.A[smNum[1]] = smNum[2].trim();
+        } else if (smLet) {
+          extracted[currentCode].suffixes[smLet[1]] = smLet[2].trim();
+          extracted[currentCode].lists.B[smLet[1]] = smLet[2].trim();
+        } else if (Object.keys(extracted[currentCode].suffixes).length === 0 && !line.startsWith("Example")) {
+          extracted[currentCode].meaning += " " + line;
+        }
       }
     }
   }
@@ -255,7 +282,6 @@ document.getElementById("btn-import-vol2").addEventListener("click", async () =>
   pText.textContent = `Done! Saved ${Object.keys(signalsDB).length} signals to offline device storage.`;
 });
 
-// Clear DB
 document.getElementById("btn-clear-db").addEventListener("click", async () => {
   await saveToDB("signals", null);
   signalsDB = { ...CORE_SIGNALS };
