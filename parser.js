@@ -28,15 +28,66 @@ const GOVERNING_GROUPS = {
   BZ: "Well done."
 };
 
+const EN34_THREATS = {
+  A: "Air", B: "Surface", C: "Submarine", D: "Space", E: "Shore",
+  F: "Torpedo", G: "Missile", H: "Bomb", I: "Mine", J: "Laser",
+  K: "Acoustic", L: "Electromagnetic", M: "Chemical", N: "Nuclear",
+  O: "Biological", P: "Physical"
+};
+
+const EN34_SEVERITY = { "1": "RED", "2": "YELLOW", "3": "WHITE" };
+
 function parseSignal(rawInput, signalsDB, vol1Refs) {
-  const input = rawInput.trim().toUpperCase().replace(/\s+/g, " ");
+  let input = rawInput.trim().toUpperCase().replace(/\s+/g, " ");
   if (!input) return null;
+
+  // Normalize accidental spaces like "EN 34" -> "EN34", "AD 5" -> "AD5", "AB 1" -> "AB1"
+  input = input.replace(/\b([A-Z]{2})\s+(\d{1,3})\b/g, "$1$2");
 
   const breakdown = [];
   const sentenceParts = [];
   const matchedVol1 = [];
 
-  // 1. Special Maneuvering Patterns (TURN, CORPEN, SPEED, SCREEN)
+  // Dedicated Smart Handler for EN34 (Threat Warnings)
+  if (/^(?:(?:PREP|INT|NEGAT|EMERG)\s+)?EN34\b/.test(input)) {
+    const cleanEN = input.replace(/([A-P]+)\s+([1-3])\b/g, "$1$2");
+    const tokens = cleanEN.split(/[\s-]+/).filter(Boolean);
+    const warnings = [];
+    breakdown.push({ code: "EN34", desc: "THREAT WARNING" });
+
+    for (const t of tokens) {
+      if (t === "EN34") continue;
+      if (GOVERNING_PENNANTS[t]) {
+        breakdown.unshift({ code: t, desc: GOVERNING_PENNANTS[t] });
+        continue;
+      }
+      const m = t.match(/^([A-P]+)([1-3])$/);
+      if (m) {
+        const threatNames = m[1].split("").map((ch) => EN34_THREATS[ch]).filter(Boolean);
+        const sev = EN34_SEVERITY[m[2]];
+        const phrase = `${threatNames.join(" and ")} warning ${sev}`;
+        warnings.push(phrase);
+        breakdown.push({ code: t, desc: phrase });
+      }
+    }
+
+    const en34Vol1 = {
+      title: "MTP 1(D) Vol. I — Threat Warnings (Art. 1470)",
+      rules: [
+        "WARNING WHITE (3): Attack is unlikely without adequate warning.",
+        "WARNING YELLOW (2): Attack is probable.",
+        "WARNING RED (1): Attack is imminent, or has already commenced."
+      ]
+    };
+
+    return {
+      fullMeaning: warnings.length ? warnings.join(", ") + "." : "THREAT WARNING (Specify threat letter A–P and severity 1–3).",
+      breakdown,
+      vol1: [en34Vol1]
+    };
+  }
+
+  // 1. Special Maneuvering Patterns (TURN, CORPEN, SPEED)
   const turnMatch = input.match(/^(?:(PREP|INT|NEGAT|EMERG)\s+)?TURN\s+(PORT|STBD)\s+(\d{1,3})(?:\s+ANS)?$/);
   if (turnMatch) {
     const gov = turnMatch[1] ? GOVERNING_PENNANTS[turnMatch[1]] + " " : "";
@@ -86,7 +137,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
   while (i < parts.length) {
     const tok = parts[i];
 
-    // Governing Pennants
     if (GOVERNING_PENNANTS[tok]) {
       if (tok === "EMERG" && i + 1 < parts.length) {
         const nextTok = parts[i + 1];
@@ -111,7 +161,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
       continue;
     }
 
-    // Governing Groups (BA - BZ)
     if (GOVERNING_GROUPS[tok]) {
       if (tok !== "BX") sentenceParts.push(GOVERNING_GROUPS[tok]);
       breakdown.push({ code: tok, desc: GOVERNING_GROUPS[tok] });
@@ -119,7 +168,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
       continue;
     }
 
-    // Time Indicator (e.g. T1845)
     if (/^T\d{2,4}[A-Z]?$/.test(tok)) {
       const t = tok.slice(1);
       const desc = `at time ${t.length === 2 ? t + "00" : t}`;
@@ -129,7 +177,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
       continue;
     }
 
-    // DESIG (Plain Text)
     if (tok === "DESIG" && i + 1 < parts.length) {
       const literal = parts[i + 1];
       sentenceParts.push(`"${literal}"`);
@@ -138,7 +185,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
       continue;
     }
 
-    // Two-word signals (e.g. FORM 3, STATION X, CORPEN N, G FORM)
     if (i + 1 < parts.length) {
       const twoWord = `${tok} ${parts[i + 1]}`;
       if (signalsDB[twoWord]) {
@@ -152,7 +198,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
       }
     }
 
-    // Standard Signal Match (e.g. RS8, AD5, TA36, ED18, RE20, O, 5)
     if (signalsDB[tok]) {
       const entry = signalsDB[tok];
       let meaningText = entry.meaning;
@@ -164,7 +209,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
         const next = parts[i + consumed];
         if (GOVERNING_GROUPS[next] || GOVERNING_PENNANTS[next] || signalsDB[next] || next === "DESIG") break;
 
-        // Combined suffix like "13P", "8A", "3A"
         const combo = next.match(/^(\d{1,2})([A-Z])$/);
         if (combo) {
           const valA = entry.lists?.A?.[combo[1]] || entry.suffixes?.[combo[1]];
@@ -184,7 +228,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
           }
         }
 
-        // Single suffix match
         if (entry.suffixes && entry.suffixes[next]) {
           const sVal = entry.suffixes[next];
           if (meaningText.includes("____")) {
@@ -197,7 +240,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
           continue;
         }
 
-        // PORT / STBD
         if (next === "PORT" || next === "STBD") {
           extraDetails.push(`${next} side`);
           breakdown.push({ code: next, desc: `${next} side` });
@@ -218,7 +260,6 @@ function parseSignal(rawInput, signalsDB, vol1Refs) {
       continue;
     }
 
-    // Fallback for bearings, ranges, numbers
     if (/^\d{3}$/.test(tok)) {
       sentenceParts.push(`bearing ${tok}°`);
       breakdown.push({ code: tok, desc: `True bearing / course: ${tok}°` });
