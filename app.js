@@ -66,6 +66,7 @@ let vol1Index = [];
 const DB_NAME = "MTP_Offline_DB";
 function openDB() {
   return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) return reject(new Error("IndexedDB not supported"));
     const req = indexedDB.open(DB_NAME, 1);
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
@@ -101,17 +102,67 @@ function updateStatusBadge() {
   const vol1Count = vol1Index.length;
   let txt = `${sigCount} Signals`;
   if (vol1Count > 0) txt += ` • ${vol1Count} Vol. I Articles`;
-  document.getElementById("db-status").textContent = `${txt} Offline`;
+  const badge = document.getElementById("db-status");
+  if (badge) badge.textContent = `${txt} Offline`;
 }
 
-async function init() {
-  const savedSignals = await loadFromDB("signals");
-  if (savedSignals) signalsDB = { ...CORE_SIGNALS, ...savedSignals };
-  const savedVol1 = await loadFromDB("vol1");
-  if (savedVol1) vol1Index = savedVol1;
+function escapeHTML(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
+function renderFlagChart() {
+  const grid = document.getElementById("all-flags-grid");
+  if (!grid) return;
+
+  const phoneticMap = typeof PHONETIC !== "undefined" ? PHONETIC : {
+    A: ["ALFA", ".-"], B: ["BRAVO", "-..."], C: ["CHARLIE", "-.-."], D: ["DELTA", "-.."],
+    E: ["ECHO", "."], F: ["FOXTROT", "..-."], G: ["GOLF", "--."], H: ["HOTEL", "...."],
+    I: ["INDIA", ".."], J: ["JULIETT", ".---"], K: ["KILO", "-.-"], L: ["LIMA", ".-.."],
+    M: ["MIKE", "--"], N: ["NOVEMBER", "-."], O: ["OSCAR", "---"], P: ["PAPA", ".--."],
+    Q: ["QUEBEC", "--.-"], R: ["ROMEO", ".-."], S: ["SIERRA", "..."], T: ["TANGO", "-"],
+    U: ["UNIFORM", "..-"], V: ["VICTOR", "...-"], W: ["WHISKEY", ".--"], X: ["XRAY", "-..-"],
+    Y: ["YANKEE", "-.--"], Z: ["ZULU", "--.."],
+    "0": ["ZERO", "-----"], "1": ["ONE", ".----"], "2": ["TWO", "..---"], "3": ["THREE", "...--"],
+    "4": ["FOUR", "....-"], "5": ["FIVE", "....."], "6": ["SIX", "-...."], "7": ["SEVEN", "--..."],
+    "8": ["EIGHT", "---.."], "9": ["NINE", "----."]
+  };
+  const pennantsList = typeof SPECIAL_PENNANTS !== "undefined" ? SPECIAL_PENNANTS : [
+    "PREP", "INT", "NEGAT", "EMERG", "FORM", "STATION", "TURN", "CORPEN",
+    "SPEED", "SCREEN", "PORT", "STBD", "ANS", "DESIG", "CODE", "1ST", "2ND", "3RD", "4TH"
+  ];
+
+  const all = [...Object.keys(phoneticMap), ...pennantsList];
+  grid.innerHTML = all.map((sym) => {
+    const info = phoneticMap[sym] || [sym, "Pennant"];
+    const svg = typeof getFlagSVG === "function"
+      ? getFlagSVG(sym)
+      : `<div style="padding:8px;border:1px solid #888;border-radius:4px;"><strong>${escapeHTML(sym)}</strong></div>`;
+    return `<div class="flag-card">${svg}<div><strong>${escapeHTML(sym)}</strong></div><small class="muted">${escapeHTML(info[0])}</small></div>`;
+  }).join("");
+}
+
+// Render Flag Chart immediately so it never stays blank
+renderFlagChart();
+updateStatusBadge();
+
+async function init() {
+  try {
+    const savedSignals = await loadFromDB("signals");
+    if (savedSignals && typeof savedSignals === "object") {
+      signalsDB = { ...CORE_SIGNALS, ...savedSignals };
+    }
+    const savedVol1 = await loadFromDB("vol1");
+    if (Array.isArray(savedVol1)) {
+      vol1Index = savedVol1;
+    }
+  } catch (err) {
+    console.warn("Offline DB load warning:", err);
+  }
   updateStatusBadge();
-  renderFlagChart();
 }
 
 // UI Tabs
@@ -120,20 +171,13 @@ document.querySelectorAll(".tab").forEach((btn) => {
     document.querySelectorAll(".tab, .tab-content").forEach((el) => el.classList.remove("active"));
     btn.classList.add("active");
     document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+    if (btn.dataset.tab === "flags") renderFlagChart();
   });
 });
 
 document.getElementById("theme-toggle").addEventListener("click", () => {
   document.body.classList.toggle("night-bridge");
 });
-
-function escapeHTML(str) {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function runDecode() {
   const val = document.getElementById("signal-input").value.trim();
@@ -227,7 +271,6 @@ function smartEncode(rawQuery) {
 
   const smartMatches = [];
 
-  // 1. Maneuvering: TURN / CORPEN
   const turnM = q.match(/(?:turn|wheel|corpen).*?\b(port|left|stbd|starboard|right)\b.*?\b(\d{1,3})\b/i);
   if (turnM) {
     const isWheel = /wheel|corpen/i.test(q);
@@ -250,7 +293,6 @@ function smartEncode(rawQuery) {
     });
   }
 
-  // 2. SPEED
   const speedM = q.match(/\b(?:speed|proceed at)\b.*?\b(\d{1,2})(?:\.(\d))?\b/i);
   if (speedM) {
     let spCode = speedM[1];
@@ -264,7 +306,6 @@ function smartEncode(rawQuery) {
     });
   }
 
-  // 3. EN34 Threat Warnings
   if (/\bwarning\b/i.test(q) && /\b(red|yellow|white)\b/i.test(q)) {
     const sevMap = { red: "1", yellow: "2", white: "3" };
     const sevWord = q.match(/\b(red|yellow|white)\b/i)[1].toLowerCase();
@@ -286,7 +327,6 @@ function smartEncode(rawQuery) {
     });
   }
 
-  // 4. Score all signals + suffixes in signalsDB
   const rawWords = q.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
   const keywords = rawWords
     .filter((w) => !STOP_WORDS.has(w))
@@ -410,15 +450,6 @@ window.selectSignal = function (code) {
   runDecode();
 };
 
-function renderFlagChart() {
-  const grid = document.getElementById("all-flags-grid");
-  const all = [...Object.keys(PHONETIC), ...SPECIAL_PENNANTS];
-  grid.innerHTML = all.map((sym) => {
-    const info = PHONETIC[sym] || [sym, "Pennant"];
-    return `<div class="flag-card">${getFlagSVG(sym)}<div><strong>${escapeHTML(sym)}</strong></div><small class="muted">${escapeHTML(info[0])}</small></div>`;
-  }).join("");
-}
-
 // Instant JSON Database Import
 document.getElementById("btn-import-json").addEventListener("click", async () => {
   const file = document.getElementById("json-file").files[0];
@@ -446,8 +477,10 @@ document.getElementById("btn-import-json").addEventListener("click", async () =>
 });
 
 document.getElementById("btn-clear-db").addEventListener("click", async () => {
-  await saveToDB("signals", null);
-  await saveToDB("vol1", null);
+  try {
+    await saveToDB("signals", null);
+    await saveToDB("vol1", null);
+  } catch (e) {}
   signalsDB = { ...CORE_SIGNALS };
   vol1Index = [];
   updateStatusBadge();
